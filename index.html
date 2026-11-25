@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CADRAGE — Analyses foot et basket</title>
+    <meta name="description" content="Bureau d'analyse. Football et basketball, cotes du marché, une seule option retenue." />
+    <link rel="icon" href="favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Outfit:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <p class="mark">CADRAGE</p>
+        <h1>Le bureau du match.</h1>
+        <p class="lede">Football et basketball. Une grille, une option retenue.</p>
+      </div>
+      <nav class="sports" aria-label="Sport">
+        <button type="button" data-sport="football" aria-pressed="true">Football <span id="n-football"></span></button>
+        <button type="button" data-sport="basketball" aria-pressed="false">Basketball <span id="n-basketball"></span></button>
+      </nav>
+    </header>
+    <div class="bar">
+      <div class="day">
+        <button type="button" id="prev" aria-label="Jour précédent">‹</button>
+        <p id="day-label"></p>
+        <button type="button" id="next" aria-label="Jour suivant">›</button>
+      </div>
+      <input id="q" type="search" placeholder="Chercher une équipe" aria-label="Chercher une équipe" />
+    </div>
+    <div id="chips" class="chips" role="tablist" aria-label="Compétitions"></div>
+    <main class="layout">
+      <section aria-label="Matchs"><div id="list"></div></section>
+      <aside id="detail" class="detail">
+        <p class="quiet">Ouvre un match. La cote et l'option retenue s'affichent ici.</p>
+      </aside>
+    </main>
+    <p class="note">Sources : calendrier et cotes ESPN (DraftKings quand elles existent). Ligne type seulement si le marché ne cote pas le total. Ce n'est pas un conseil de pari, et ce n'est pas un prix 1xBet en direct.</p>
+    <script src="app.js"></script>
+  </body>
+</html>
