@@ -348,6 +348,7 @@ function formText(form) {
 
 function visible() {
   return state.fixtures.filter((fixture) => {
+    if (fixture.status === "post") return false;
     if (state.league !== "all" && fixture.slug !== state.league) return false;
     if (!state.query) return true;
     return `${fixture.home.name} ${fixture.away.name}`.toLowerCase().includes(state.query);
@@ -379,7 +380,7 @@ function quote(fixture) {
 function renderList() {
   const rows = visible();
   if (!rows.length) {
-    listEl.innerHTML = `<p class="empty">Aucun match ce jour-là. Essaie la veille ou le lendemain.</p>`;
+    listEl.innerHTML = `<p class="empty">Rien à prendre. Les matchs de ce jour sont déjà joués, ou pas encore au programme.</p>`;
     return;
   }
   const groups = new Map();
