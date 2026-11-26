@@ -354,11 +354,26 @@ function visible() {
   });
 }
 
+function sentence(item) {
+  if (item.label === "1X2" || item.label === "Vainqueur") {
+    return item.pick === "Nul" ? "Match nul" : `${item.pick} gagne`;
+  }
+  if (item.label === "Double chance") {
+    return item.pick.replace(" ou nul", " ou match nul").replace(/^Nul ou /, "Match nul ou ");
+  }
+  if (item.label === "Total") return `${item.pick} buts`;
+  return item.pick;
+}
+
+function cote(item) {
+  return item.price ? item.price.replace(".", ",") : "";
+}
+
 function quote(fixture) {
-  const probs = market(fixture);
-  const kept = retained(reads(fixture, probs), fixture, probs);
-  if (kept[0]) return kept[0].pick;
-  return fixture.oddsChecked ? "Cote absente" : "Cote…";
+  if (fixture.status === "post") return "Terminé";
+  const kept = retained(reads(fixture, market(fixture)), fixture, market(fixture));
+  if (kept[0]) return sentence(kept[0]);
+  return fixture.oddsChecked ? "Pas de cote" : "Cote…";
 }
 
 function renderList() {
@@ -401,39 +416,37 @@ function renderDetail() {
   const fixture = state.fixtures.find((item) => item.id === state.selected);
   if (!fixture) return;
   const probs = market(fixture);
+  const head = `<p class="faint">${fixture.league} · ${when(fixture)}</p><h2>${fixture.home.name} – ${fixture.away.name}</h2>`;
+  if (fixture.status === "post") {
+    detailEl.innerHTML = `${head}<p class="pick">${fixture.home.score} – ${fixture.away.score}</p><p class="quiet">Match terminé. Plus rien à prendre.</p>`;
+    if (window.innerWidth < 920) detailEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
   if (!probs && !fixture.oddsChecked) {
-    detailEl.innerHTML = `<p class="faint">${fixture.league}</p><h2>${fixture.home.name} – ${fixture.away.name}</h2><p class="quiet">Lecture des cotes…</p>`;
+    detailEl.innerHTML = `${head}<p class="quiet">Lecture des cotes…</p>`;
     return;
   }
   const items = reads(fixture, probs);
   const kept = retained(items, fixture, probs);
-  const price = (item) => `${item.p}%${item.price ? ` · ${item.price}` : ""}`;
   const lead = kept
-    .map(
-      (item, index) => `<article class="card best">
-        <div class="lab"><span>${index === 0 ? "Option retenue" : "Autre option retenue"} · ${item.label}</span><span>${price(item)}</span></div>
-        <p class="pick">${item.pick}</p>
-      </article>`,
-    )
+    .map((item, index) => {
+      const price = cote(item);
+      return `<article class="card best">
+        <p class="faint">${index === 0 ? "À prendre" : "Aussi"}</p>
+        <p class="pick">${sentence(item)}</p>
+        <p class="muted">${price ? `cote ${price}` : item.label}</p>
+      </article>`;
+    })
     .join("");
   const rest = items
-    .filter((item) => !kept.includes(item))
     .map(
       (item) => `<article class="card">
-        <div class="lab"><span>${item.label}</span><span>${price(item)}</span></div>
-        <p class="pick pick-sm">${item.pick}</p>
+        <div class="lab"><span>${sentence(item)}</span><span>${cote(item) || `${item.p}%`}</span></div>
       </article>`,
     )
     .join("");
-  const bar = probs
-    ? `<div class="barline" aria-hidden="true"><span style="width:${probs.home}%"></span>${probs.draw != null ? `<span style="width:${probs.draw}%"></span>` : ""}<span style="width:${probs.away}%"></span></div>
-       <div class="probs"><p><span class="faint">${fixture.home.short}</span><br>${probs.home}%</p><p>${probs.draw != null ? `<span class="faint">Nul</span><br>${probs.draw}%` : ""}</p><p><span class="faint">${fixture.away.short}</span><br>${probs.away}%</p></div>`
-    : `<p class="quiet">Le marché n'a pas publié de cote pour ce match.</p>`;
-  detailEl.innerHTML = `<p class="faint">${fixture.league} · ${when(fixture)}</p>
-    <h2>${fixture.home.name} – ${fixture.away.name}</h2>
-    <div class="grid">${lead || ""}</div>
-    ${bar}
-    ${rest ? `<details><summary>Toutes les cotes</summary><div class="grid">${rest}</div></details>` : ""}`;
+  detailEl.innerHTML = `${head}<div class="grid">${lead || `<p class="quiet">Pas de cote pour ce match.</p>`}</div>
+    ${rest ? `<details><summary>Les autres cotes</summary><div class="grid">${rest}</div></details>` : ""}`;
   if (window.innerWidth < 920) detailEl.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
