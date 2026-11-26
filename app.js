@@ -158,7 +158,7 @@ function parseBoard(payload, sport, slug, name) {
         slug,
         start: event.date,
         status,
-        statusText: status === "post" ? "Terminé" : status === "in" ? type.shortDetail || "Direct" : "",
+        statusText: status === "post" ? (/susp/i.test(type.shortDetail || "") ? "Suspendu" : "Terminé") : status === "in" ? type.shortDetail || "Direct" : "",
         home,
         away,
         odds: oddsOf(comp.odds),
@@ -370,7 +370,7 @@ function cote(item) {
 }
 
 function quote(fixture) {
-  if (fixture.status === "post") return "Terminé";
+  if (fixture.status === "post") return fixture.statusText || "Terminé";
   const kept = retained(reads(fixture, market(fixture)), fixture, market(fixture));
   if (kept[0]) return sentence(kept[0]);
   return fixture.oddsChecked ? "Pas de cote" : "Cote…";
@@ -418,7 +418,7 @@ function renderDetail() {
   const probs = market(fixture);
   const head = `<p class="faint">${fixture.league} · ${when(fixture)}</p><h2>${fixture.home.name} – ${fixture.away.name}</h2>`;
   if (fixture.status === "post") {
-    detailEl.innerHTML = `${head}<p class="pick">${fixture.home.score} – ${fixture.away.score}</p><p class="quiet">Match terminé. Plus rien à prendre.</p>`;
+    detailEl.innerHTML = `${head}<p class="pick">${fixture.home.score} – ${fixture.away.score}</p><p class="quiet">${fixture.statusText === "Suspendu" ? "Match suspendu." : "Match terminé."} Plus rien à prendre.</p>`;
     if (window.innerWidth < 920) detailEl.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
