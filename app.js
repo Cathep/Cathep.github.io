@@ -286,7 +286,7 @@ function reads(fixture, probs) {
     out.push(
       { label: "Double chance", pick: `${fixture.home.short} ou nul`, p: Math.min(99, probs.home + probs.draw) },
       { label: "Double chance", pick: `Nul ou ${fixture.away.short}`, p: Math.min(99, probs.draw + probs.away) },
-      { label: "Double chance", pick: "Pas de nul", p: Math.min(99, probs.home + probs.away) },
+      { label: "Double chance", pick: `${fixture.home.short} ou ${fixture.away.short}`, p: Math.min(99, probs.home + probs.away) },
     );
   }
   const cover = split(fixture.odds.homeSpreadOdds, fixture.odds.awaySpreadOdds);
@@ -308,10 +308,26 @@ function reads(fixture, probs) {
   return out;
 }
 
-function bestOf(items) {
-  const band = items.filter((item) => item.p >= 58 && item.p <= 76);
-  const pool = (band.length ? band : items.filter((item) => item.p < 88)).filter((item) => item.label !== "Double chance" || item.p <= 76);
-  return [...pool].sort((a, b) => Math.abs(a.p - 66) - Math.abs(b.p - 66))[0] || null;
+function retained(items, fixture, probs) {
+  if (!items.length || !probs) return [];
+  const lean = probs.home >= probs.away ? fixture.home.short : fixture.away.short;
+  const ranked = items
+    .map((item) => {
+      const both = item.pick.includes(fixture.home.short) && item.pick.includes(fixture.away.short);
+      let score = item.p >= 58 && item.p <= 78 ? 30 : 0;
+      score -= Math.abs(item.p - 70);
+      if (item.pick.includes(lean)) score += 12;
+      if (both) score -= 18;
+      if (item.p < 52) score -= 25;
+      return { item, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  const kept = [ranked[0].item];
+  for (const row of ranked.slice(1)) {
+    if (kept.length >= 2) break;
+    if (row.item.p >= 58 && row.item.p <= 80 && row.score > ranked[0].score - 8) kept.push(row.item);
+  }
+  return kept;
 }
 
 function when(fixture) {
@@ -340,9 +356,8 @@ function visible() {
 
 function quote(fixture) {
   const probs = market(fixture);
-  if (probs) {
-    return `${probs.home}%${probs.draw != null ? ` · ${probs.draw}%` : ""} · ${probs.away}%`;
-  }
+  const kept = retained(reads(fixture, probs), fixture, probs);
+  if (kept[0]) return kept[0].pick;
   return fixture.oddsChecked ? "Cote absente" : "Cote…";
 }
 
@@ -391,21 +406,34 @@ function renderDetail() {
     return;
   }
   const items = reads(fixture, probs);
-  const best = bestOf(items);
+  const kept = retained(items, fixture, probs);
+  const price = (item) => `${item.p}%${item.price ? ` · ${item.price}` : ""}`;
+  const lead = kept
+    .map(
+      (item, index) => `<article class="card best">
+        <div class="lab"><span>${index === 0 ? "Option retenue" : "Autre option retenue"} · ${item.label}</span><span>${price(item)}</span></div>
+        <p class="pick">${item.pick}</p>
+      </article>`,
+    )
+    .join("");
+  const rest = items
+    .filter((item) => !kept.includes(item))
+    .map(
+      (item) => `<article class="card">
+        <div class="lab"><span>${item.label}</span><span>${price(item)}</span></div>
+        <p class="pick pick-sm">${item.pick}</p>
+      </article>`,
+    )
+    .join("");
   const bar = probs
     ? `<div class="barline" aria-hidden="true"><span style="width:${probs.home}%"></span>${probs.draw != null ? `<span style="width:${probs.draw}%"></span>` : ""}<span style="width:${probs.away}%"></span></div>
        <div class="probs"><p><span class="faint">${fixture.home.short}</span><br>${probs.home}%</p><p>${probs.draw != null ? `<span class="faint">Nul</span><br>${probs.draw}%` : ""}</p><p><span class="faint">${fixture.away.short}</span><br>${probs.away}%</p></div>`
     : `<p class="quiet">Le marché n'a pas publié de cote pour ce match.</p>`;
-  const cards = items
-    .map((item) => {
-      const top = item === best;
-      return `<article class="card${top ? " best" : ""}">
-        <div class="lab"><span>${top ? "Meilleure option · " : ""}${item.label}</span><span>${item.p}%${item.price ? ` · ${item.price}` : ""}</span></div>
-        <p class="pick">${item.pick}</p>
-      </article>`;
-    })
-    .join("");
-  detailEl.innerHTML = `<p class="faint">${fixture.league} · ${when(fixture)}</p><h2>${fixture.home.name} – ${fixture.away.name}</h2>${bar}<div class="grid">${cards}</div>`;
+  detailEl.innerHTML = `<p class="faint">${fixture.league} · ${when(fixture)}</p>
+    <h2>${fixture.home.name} – ${fixture.away.name}</h2>
+    <div class="grid">${lead || ""}</div>
+    ${bar}
+    ${rest ? `<details><summary>Toutes les cotes</summary><div class="grid">${rest}</div></details>` : ""}`;
   if (window.innerWidth < 920) detailEl.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 

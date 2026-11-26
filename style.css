@@ -78,6 +78,9 @@ h1 { margin: 8px 0 0; font-size: 48px; line-height: 0.95; letter-spacing: -0.03e
 .grid { display: grid; gap: 8px; margin-top: 16px; }
 .card { padding: 12px 14px; }
 .card.best { background: #22262c; border-color: #3a404a; }
-.pick { margin: 4px 0 0; font-size: 26px; line-height: 1.15; }
+.pick { margin: 4px 0 0; font-size: 32px; line-height: 1.1; }
+.pick-sm { font-size: 22px; }
+details { margin-top: 18px; }
+details summary { color: var(--faint); cursor: pointer; margin-bottom: 10px; }
 .quiet, .empty { color: var(--muted); }
 .note { margin-top: 28px; max-width: 68ch; color: var(--faint); font-size: 13px; line-height: 1.5; }
