@@ -286,7 +286,7 @@ function reads(fixture, probs) {
     out.push(
       { label: "Double chance", pick: `${fixture.home.short} ou nul`, p: Math.min(99, probs.home + probs.draw) },
       { label: "Double chance", pick: `Nul ou ${fixture.away.short}`, p: Math.min(99, probs.draw + probs.away) },
-      { label: "Double chance", pick: "Les deux équipes", p: Math.min(99, probs.home + probs.away) },
+      { label: "Double chance", pick: "Pas de nul", p: Math.min(99, probs.home + probs.away) },
     );
   }
   const cover = split(fixture.odds.homeSpreadOdds, fixture.odds.awaySpreadOdds);
@@ -364,8 +364,8 @@ function renderList() {
           (fixture) => `<button type="button" class="match${state.selected === fixture.id ? " on" : ""}" data-id="${fixture.id}">
             <div class="row"><span class="faint">${when(fixture)}</span><span class="faint">${quote(fixture)}</span></div>
             <div class="teams">
-              <div class="team"><span>${fixture.home.name}</span><span class="form">${formText(fixture.home.form)} ${fixture.home.score}</span></div>
-              <div class="team"><span>${fixture.away.name}</span><span class="form">${formText(fixture.away.form)} ${fixture.away.score}</span></div>
+              <div class="team"><span>${fixture.home.name}</span><span class="form">${formText(fixture.home.form)}${fixture.status === "pre" ? "" : ` ${fixture.home.score}`}</span></div>
+              <div class="team"><span>${fixture.away.name}</span><span class="form">${formText(fixture.away.form)}${fixture.status === "pre" ? "" : ` ${fixture.away.score}`}</span></div>
             </div>
           </button>`,
         )

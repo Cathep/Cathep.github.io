@@ -39,7 +39,7 @@ h1 { margin: 8px 0 0; font-size: 48px; line-height: 0.95; letter-spacing: -0.03e
 }
 .bar { display: flex; gap: 12px; align-items: center; margin-top: 28px; flex-wrap: wrap; }
 .day { display: flex; align-items: center; gap: 8px; }
-.day p { margin: 0; min-width: 12rem; text-align: center; text-transform: capitalize; }
+.day p { margin: 0; min-width: 12rem; text-align: center; }
 .day button { width: 40px; padding: 0; font-size: 22px; }
 #q {
   flex: 1;
