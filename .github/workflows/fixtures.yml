@@ -1,0 +1,22 @@
+name: Matchs
+on:
+  schedule:
+    - cron: "20 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/build-fixtures.mjs
+      - run: |
+          git config user.name "Cathep"
+          git config user.email "123660402+Cathep@users.noreply.github.com"
+          git add fixtures.json
+          git diff --staged --quiet || git commit -m "Met à jour les matchs."
+          git push

@@ -94,6 +94,14 @@ function sportPath(sport) {
   return sport === "football" ? "soccer" : "basketball";
 }
 
+let packPromise = null;
+function loadPack() {
+  packPromise ??= fetch("fixtures.json")
+    .then((res) => (res.ok ? res.json() : null))
+    .catch(() => null);
+  return packPromise;
+}
+
 async function load() {
   dayEl.textContent = new Intl.DateTimeFormat("fr-FR", {
     weekday: "long",
@@ -104,6 +112,10 @@ async function load() {
   listEl.innerHTML = `<p class="empty">Chargement des matchs…</p>`;
   detailEl.innerHTML = `<p class="quiet">Ouvre un match. La cote et l'option retenue s'affichent ici.</p>`;
   const ymd = state.date.replaceAll("-", "");
+  const packed = (await loadPack())?.days?.[state.date]?.[state.sport] || [];
+  state.fixtures = packed.slice().sort((a, b) => a.start.localeCompare(b.start));
+  document.querySelector(`#n-${state.sport}`).textContent = state.fixtures.length ? String(state.fixtures.length) : "";
+  renderList();
   const boards = await Promise.all(
     LEAGUES[state.sport].map(async ([slug, name]) => {
       try {
@@ -117,8 +129,13 @@ async function load() {
       }
     }),
   );
-  state.fixtures = boards.flat().sort((a, b) => a.start.localeCompare(b.start));
-  document.querySelector(`#n-${state.sport}`).textContent = state.fixtures.length ? String(state.fixtures.length) : "";
+  const live = boards.flat();
+  if (!live.length) {
+    if (!state.fixtures.length) renderList();
+    return;
+  }
+  state.fixtures = live.sort((a, b) => a.start.localeCompare(b.start));
+  document.querySelector(`#n-${state.sport}`).textContent = String(state.fixtures.length);
   renderList();
   fillOdds(state.fixtures);
 }
