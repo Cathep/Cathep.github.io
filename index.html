@@ -2,43 +2,39 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>CADRAGE — Analyses foot et basket</title>
-    <meta name="description" content="Bureau d'analyse. Football et basketball, cotes du marché, une seule option retenue." />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>CADRAGE</title>
+    <meta name="description" content="Les picks du jour, foot et basket." />
     <link rel="icon" href="favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Outfit:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="style.css?v=10" />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css?v=11" />
   </head>
   <body>
     <header class="top">
-      <div>
-        <p class="mark">CADRAGE</p>
-        <h1>Le bureau du match.</h1>
-        <p class="lede">Ouvre un match. Ce qu'il faut prendre est écrit en gros.</p>
-      </div>
-      <nav class="sports" aria-label="Sport">
-        <button type="button" data-sport="football" aria-pressed="true">Football <span id="n-football"></span></button>
-        <button type="button" data-sport="basketball" aria-pressed="false">Basketball <span id="n-basketball"></span></button>
-      </nav>
+      <p class="brand">CADRAGE</p>
     </header>
-    <div class="bar">
-      <div class="day">
-        <button type="button" id="prev" aria-label="Jour précédent">‹</button>
-        <p id="day-label"></p>
-        <button type="button" id="next" aria-label="Jour suivant">›</button>
-      </div>
-      <input id="q" type="search" placeholder="Chercher une équipe" aria-label="Chercher une équipe" />
+    <section class="hero">
+      <p id="day-label"></p>
+      <h1>Picks prêts maintenant</h1>
+    </section>
+    <div class="tools">
+      <button type="button" id="prev" aria-label="Jour précédent">‹</button>
+      <button type="button" id="next" aria-label="Jour suivant">›</button>
+      <input id="q" type="search" placeholder="Équipe" aria-label="Chercher une équipe" />
     </div>
-    <div id="chips" class="chips" role="tablist" aria-label="Compétitions"></div>
-    <main class="layout">
-      <section aria-label="Matchs"><div id="list"></div></section>
-      <aside id="detail" class="detail">
-        <p class="quiet">Ouvre un match. La cote et l'option retenue s'affichent ici.</p>
-      </aside>
-    </main>
-    <p class="note">Calendrier et cotes ESPN, en cotes décimales. Ce n'est pas un prix 1xBet en direct, et ce n'est pas un conseil de pari.</p>
-    <script src="app.js?v=10"></script>
+    <div id="chips" class="chips" aria-label="Compétitions"></div>
+    <div class="section-head">
+      <h2>Picks prêts maintenant</h2>
+      <span id="pick-count">0</span>
+    </div>
+    <main id="list"></main>
+    <p class="note">Cotes du marché, pas un prix 1xBet. Ce n'est pas un conseil de pari.</p>
+    <nav class="tabbar" aria-label="Sport">
+      <button type="button" data-sport="football" aria-pressed="true">Foot</button>
+      <button type="button" data-sport="basketball" aria-pressed="false">Basket</button>
+    </nav>
+    <script src="app.js?v=11"></script>
   </body>
 </html>

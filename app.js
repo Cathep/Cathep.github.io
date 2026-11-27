@@ -33,7 +33,6 @@ const state = {
 };
 
 const listEl = document.querySelector("#list");
-const detailEl = document.querySelector("#detail");
 const chipsEl = document.querySelector("#chips");
 const dayEl = document.querySelector("#day-label");
 
@@ -110,11 +109,9 @@ async function load() {
     timeZone: "Europe/Paris",
   }).format(new Date(`${state.date}T12:00:00Z`));
   listEl.innerHTML = `<p class="empty">Chargement des matchs…</p>`;
-  detailEl.innerHTML = `<p class="quiet">Ouvre un match. La cote et l'option retenue s'affichent ici.</p>`;
   const ymd = state.date.replaceAll("-", "");
   const packed = (await loadPack())?.days?.[state.date]?.[state.sport] || [];
   state.fixtures = packed.slice().sort((a, b) => a.start.localeCompare(b.start));
-  document.querySelector(`#n-${state.sport}`).textContent = state.fixtures.length ? String(state.fixtures.length) : "";
   renderList();
   const boards = await Promise.all(
     LEAGUES[state.sport].map(async ([slug, name]) => {
@@ -135,7 +132,6 @@ async function load() {
     return;
   }
   state.fixtures = live.sort((a, b) => a.start.localeCompare(b.start));
-  document.querySelector(`#n-${state.sport}`).textContent = String(state.fixtures.length);
   renderList();
   fillOdds(state.fixtures);
 }
@@ -175,6 +171,7 @@ function side(row) {
     name: team.displayName || team.name,
     short: team.shortDisplayName || team.displayName || team.name,
     score: row.score ?? "",
+    logo: team.logo || "",
     form: typeof row.form === "string" ? row.form : "",
   };
 }
@@ -221,7 +218,6 @@ async function fillOdds(fixtures) {
       fixture.oddsChecked = true;
       if (state.fixtures !== fixtures) return;
       renderList();
-      if (state.selected === fixture.id) renderDetail();
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
@@ -377,78 +373,65 @@ function quote(fixture) {
   return fixture.oddsChecked ? "Pas de cote" : "Cote…";
 }
 
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => {
+    if (char === "&") return "&" + "amp;";
+    if (char === "<") return "&" + "lt;";
+    if (char === ">") return "&" + "gt;";
+    if (char === '"') return "&" + "quot;";
+    return "&" + "#39;";
+  });
+}
+
+function crest(club) {
+  if (club.logo) return `<img src="${esc(club.logo)}" alt="" />`;
+  return `<span class="fallback">${esc((club.short || "?").slice(0, 3))}</span>`;
+}
+
 function renderList() {
-  const rows = visible();
+  const rows = visible().slice().sort((a, b) => a.start.localeCompare(b.start));
+  const countEl = document.querySelector("#pick-count");
+  if (countEl) countEl.textContent = String(rows.length);
   if (!rows.length) {
-    listEl.innerHTML = `<p class="empty">Rien à prendre. Les matchs de ce jour sont déjà joués, ou pas encore au programme.</p>`;
+    listEl.innerHTML = `<p class="empty">Rien à prendre pour ce jour.</p>`;
     return;
   }
-  const groups = new Map();
-  for (const fixture of rows) {
-    if (!groups.has(fixture.league)) groups.set(fixture.league, []);
-    groups.get(fixture.league).push(fixture);
-  }
-  listEl.innerHTML = [...groups.entries()]
-    .map(([league, fixtures]) => {
-      const cards = fixtures
-        .map(
-          (fixture) => `<button type="button" class="match${state.selected === fixture.id ? " on" : ""}" data-id="${fixture.id}">
-            <div class="row"><span class="faint">${when(fixture)}</span><span class="faint">${quote(fixture)}</span></div>
-            <div class="teams">
-              <div class="team"><span>${fixture.home.name}</span><span class="form">${formText(fixture.home.form)}${fixture.status === "pre" ? "" : ` ${fixture.home.score}`}</span></div>
-              <div class="team"><span>${fixture.away.name}</span><span class="form">${formText(fixture.away.form)}${fixture.status === "pre" ? "" : ` ${fixture.away.score}`}</span></div>
-            </div>
-          </button>`,
-        )
-        .join("");
-      return `<h2 class="league">${league} · ${fixtures.length}</h2>${cards}`;
+  listEl.innerHTML = rows
+    .map((fixture) => {
+      const probs = market(fixture);
+      const kept = fixture.status === "post" ? [] : retained(reads(fixture, probs), fixture, probs);
+      const line = kept[0] ? sentence(kept[0]) : "Pas de cote";
+      const price = kept[0] ? cote(kept[0]) : "";
+      const open = state.selected === fixture.id;
+      const more = open ? extraOdds(fixture, kept) : "";
+      const stateLabel = fixture.status === "pre" ? "À venir" : fixture.statusText || "En cours";
+      return `<article class="pick-card${open ? " open" : ""}">
+        <p class="league-name">${esc(fixture.league)}</p>
+        <div class="versus">
+          <div class="club">${crest(fixture.home)}<span>${esc(fixture.home.name)}</span></div>
+          <div class="kick"><strong>${esc(when(fixture))}</strong><span>${esc(stateLabel)}</span></div>
+          <div class="club">${crest(fixture.away)}<span>${esc(fixture.away.name)}</span></div>
+        </div>
+        <button type="button" class="take" data-id="${esc(fixture.id)}">${esc(line)}${price ? ` · ${esc(price)}` : ""}</button>
+        ${more}
+      </article>`;
     })
     .join("");
-  listEl.querySelectorAll(".match").forEach((button) => {
+  listEl.querySelectorAll(".take").forEach((button) => {
     button.addEventListener("click", () => {
-      state.selected = button.dataset.id;
+      state.selected = state.selected === button.dataset.id ? null : button.dataset.id;
       renderList();
-      renderDetail();
     });
   });
 }
 
-function renderDetail() {
-  const fixture = state.fixtures.find((item) => item.id === state.selected);
-  if (!fixture) return;
-  const probs = market(fixture);
-  const head = `<p class="faint">${fixture.league} · ${when(fixture)}</p><h2>${fixture.home.name} – ${fixture.away.name}</h2>`;
-  if (fixture.status === "post") {
-    detailEl.innerHTML = `${head}<p class="pick">${fixture.home.score} – ${fixture.away.score}</p><p class="quiet">${fixture.statusText === "Suspendu" ? "Match suspendu." : "Match terminé."} Plus rien à prendre.</p>`;
-    if (window.innerWidth < 920) detailEl.scrollIntoView({ behavior: "smooth", block: "start" });
-    return;
-  }
-  if (!probs && !fixture.oddsChecked) {
-    detailEl.innerHTML = `${head}<p class="quiet">Lecture des cotes…</p>`;
-    return;
-  }
-  const items = reads(fixture, probs);
-  const kept = retained(items, fixture, probs);
-  const lead = kept
-    .map((item, index) => {
-      const price = cote(item);
-      return `<article class="card best">
-        <p class="faint">${index === 0 ? "À prendre" : "Aussi"}</p>
-        <p class="pick">${sentence(item)}</p>
-        <p class="muted">${price ? `cote ${price}` : item.label}</p>
-      </article>`;
-    })
+function extraOdds(fixture, kept) {
+  const items = reads(fixture, market(fixture)).filter((item) => !kept.includes(item));
+  if (!items.length) return "";
+  const rows = items
+    .map((item) => `<p><span>${esc(sentence(item))}</span><span>${esc(cote(item) || `${item.p}%`)}</span></p>`)
     .join("");
-  const rest = items
-    .map(
-      (item) => `<article class="card">
-        <div class="lab"><span>${sentence(item)}</span><span>${cote(item) || `${item.p}%`}</span></div>
-      </article>`,
-    )
-    .join("");
-  detailEl.innerHTML = `${head}<div class="grid">${lead || `<p class="quiet">Pas de cote pour ce match.</p>`}</div>
-    ${rest ? `<details><summary>Les autres cotes</summary><div class="grid">${rest}</div></details>` : ""}`;
-  if (window.innerWidth < 920) detailEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  return `<div class="more">${rows}</div>`;
 }
 
 renderChips();

@@ -78,6 +78,7 @@ function side(row) {
     name: team.displayName || team.name,
     short: team.shortDisplayName || team.displayName || team.name,
     score: row.score ?? "",
+    logo: team.logo || "",
     form: typeof row.form === "string" ? row.form : "",
   };
 }
