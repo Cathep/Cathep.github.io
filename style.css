@@ -101,7 +101,8 @@ img { display: block; }
   font-weight: 600;
   font-size: 15px;
 }
-.more { margin-top: 10px; display: grid; gap: 6px; }
+.mean { margin: 10px 2px 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.more { margin-top: 8px; display: grid; gap: 6px; }
 .more p {
   display: flex;
   justify-content: space-between;

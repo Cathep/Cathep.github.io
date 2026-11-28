@@ -176,6 +176,11 @@ function side(row) {
   };
 }
 
+function priced(value) {
+  const n = num(value);
+  return n == null || n === 0 ? null : n;
+}
+
 function num(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
@@ -198,29 +203,47 @@ function oddsOf(raw) {
   const awayMl = mlOf(dig(row, "moneyline.away")) ?? num(dig(row, "awayTeamOdds.moneyLine"));
   const drawMl = mlOf(dig(row, "moneyline.draw")) ?? num(dig(row, "drawOdds.moneyLine"));
   const total = num(row.overUnder);
-  const spread = num(row.spread);
-  const overOdds = num(row.overOdds ?? dig(row, "total.over.close.odds"));
-  const underOdds = num(row.underOdds ?? dig(row, "total.under.close.odds"));
-  const homeSpreadOdds = num(dig(row, "homeTeamOdds.spreadOdds") ?? dig(row, "pointSpread.home.close.odds"));
-  const awaySpreadOdds = num(dig(row, "awayTeamOdds.spreadOdds") ?? dig(row, "pointSpread.away.close.odds"));
+  const spread =
+    num(row.spread) ?? num(dig(row, "pointSpread.home.close.line")) ?? num(dig(row, "pointSpread.home.line"));
+  const overOdds = priced(row.overOdds ?? dig(row, "total.over.close.odds"));
+  const underOdds = priced(row.underOdds ?? dig(row, "total.under.close.odds"));
+  const homeSpreadOdds = priced(dig(row, "homeTeamOdds.spreadOdds") ?? dig(row, "pointSpread.home.close.odds"));
+  const awaySpreadOdds = priced(dig(row, "awayTeamOdds.spreadOdds") ?? dig(row, "pointSpread.away.close.odds"));
   if (homeMl == null && awayMl == null && total == null) return null;
   return { homeMl, awayMl, drawMl, total, spread, overOdds, underOdds, homeSpreadOdds, awaySpreadOdds };
 }
 
 async function fillOdds(fixtures) {
-  const pending = fixtures.filter((fixture) => !fixture.odds);
+  const pending = fixtures.filter((fixture) => !fixture.odds || fixture.odds.spread == null);
   let cursor = 0;
   async function worker() {
     while (cursor < pending.length) {
       const fixture = pending[cursor++];
       if (state.fixtures !== fixtures) return;
-      fixture.odds = await summaryOdds(fixture);
+      fixture.odds = mergeOdds(fixture.odds, await summaryOdds(fixture));
       fixture.oddsChecked = true;
       if (state.fixtures !== fixtures) return;
       renderList();
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
+}
+
+function mergeOdds(base, extra) {
+  if (!extra) return base;
+  if (!base) return extra;
+  const price = (a, b) => (a != null && a !== 0 ? a : b);
+  return {
+    homeMl: price(base.homeMl, extra.homeMl),
+    awayMl: price(base.awayMl, extra.awayMl),
+    drawMl: price(base.drawMl, extra.drawMl),
+    total: base.total ?? extra.total,
+    spread: base.spread ?? extra.spread,
+    overOdds: price(base.overOdds, extra.overOdds),
+    underOdds: price(base.underOdds, extra.underOdds),
+    homeSpreadOdds: price(base.homeSpreadOdds, extra.homeSpreadOdds),
+    awaySpreadOdds: price(base.awaySpreadOdds, extra.awaySpreadOdds),
+  };
 }
 
 async function summaryOdds(fixture) {
@@ -271,18 +294,47 @@ function decimal(ml) {
   return value.toFixed(2);
 }
 
+function lineText(n) {
+  const raw = String(n).replace(".", ",");
+  return n > 0 ? "+" + raw : raw;
+}
+
 function reads(fixture, probs) {
   if (!probs) return [];
+  const home = fixture.home.short;
+  const away = fixture.away.short;
+  const unit = fixture.sport === "football" ? "buts" : "points";
   const out = [
-    { label: fixture.sport === "football" ? "1X2" : "Vainqueur", pick: fixture.home.short, p: probs.home, price: decimal(fixture.odds.homeMl) },
-    { label: fixture.sport === "football" ? "1X2" : "Vainqueur", pick: fixture.away.short, p: probs.away, price: decimal(fixture.odds.awayMl) },
+    { code: "1", title: home, mean: `Ça passe si ${home} gagne.`, p: probs.home, price: decimal(fixture.odds.homeMl) },
+    { code: "2", title: away, mean: `Ça passe si ${away} gagne.`, p: probs.away, price: decimal(fixture.odds.awayMl) },
   ];
   if (probs.draw != null) {
-    out.splice(1, 0, { label: "1X2", pick: "Nul", p: probs.draw, price: decimal(fixture.odds.drawMl) });
+    out.splice(1, 0, {
+      code: "X",
+      title: "Match nul",
+      mean: "Ça passe si le match finit nul.",
+      p: probs.draw,
+      price: decimal(fixture.odds.drawMl),
+    });
     out.push(
-      { label: "Double chance", pick: `${fixture.home.short} ou nul`, p: Math.min(99, probs.home + probs.draw) },
-      { label: "Double chance", pick: `Nul ou ${fixture.away.short}`, p: Math.min(99, probs.draw + probs.away) },
-      { label: "Double chance", pick: `${fixture.home.short} ou ${fixture.away.short}`, p: Math.min(99, probs.home + probs.away) },
+      {
+        code: "1X",
+        title: `${home} ou nul`,
+        mean: `Ça passe si ${home} gagne, ou si le match est nul.`,
+        p: Math.min(99, probs.home + probs.draw),
+      },
+      {
+        code: "X2",
+        title: `Nul ou ${away}`,
+        mean: `Ça passe si le match est nul, ou si ${away} gagne.`,
+        p: Math.min(99, probs.draw + probs.away),
+      },
+      {
+        code: "12",
+        title: `${home} ou ${away}`,
+        mean: `Ça passe s'il y a un vainqueur. Le nul fait perdre.`,
+        p: Math.min(99, probs.home + probs.away),
+      },
     );
   }
   const cover = split(fixture.odds.homeSpreadOdds, fixture.odds.awaySpreadOdds);
@@ -290,40 +342,50 @@ function reads(fixture, probs) {
     const line = fixture.odds.spread;
     const awayLine = line === 0 ? 0 : -line;
     out.push(
-      { label: "Handicap", pick: `${fixture.home.short} ${line > 0 ? "+" : ""}${line}`, p: cover.left },
-      { label: "Handicap", pick: `${fixture.away.short} ${awayLine > 0 ? "+" : ""}${awayLine}`, p: cover.right },
+      {
+        code: `Handicap 1 (${lineText(line)})`,
+        title: home,
+        mean: `${home} commence avec un handicap de ${lineText(line)} ${unit}. Ça passe s'il finit devant une fois ce handicap compté.`,
+        p: cover.left,
+        price: decimal(fixture.odds.homeSpreadOdds),
+      },
+      {
+        code: `Handicap 2 (${lineText(awayLine)})`,
+        title: away,
+        mean: `${away} commence avec un handicap de ${lineText(awayLine)} ${unit}. Ça passe s'il finit devant une fois ce handicap compté.`,
+        p: cover.right,
+        price: decimal(fixture.odds.awaySpreadOdds),
+      },
     );
   }
   const total = split(fixture.odds.overOdds, fixture.odds.underOdds);
   if (total && fixture.odds.total != null) {
+    const n = String(fixture.odds.total).replace(".", ",");
+    const more = fixture.odds.total + 0.5;
+    const less = fixture.odds.total - 0.5;
     out.push(
-      { label: "Total", pick: `Plus de ${fixture.odds.total}`, p: total.left, price: decimal(fixture.odds.overOdds) },
-      { label: "Total", pick: `Moins de ${fixture.odds.total}`, p: total.right, price: decimal(fixture.odds.underOdds) },
+      {
+        code: `Plus de ${n}`,
+        title: "Total",
+        mean: `Ça passe s'il y a au moins ${String(more).replace(".", ",")} ${unit}.`,
+        p: total.left,
+        price: decimal(fixture.odds.overOdds),
+      },
+      {
+        code: `Moins de ${n}`,
+        title: "Total",
+        mean: `Ça passe s'il y a au plus ${String(less).replace(".", ",")} ${unit}.`,
+        p: total.right,
+        price: decimal(fixture.odds.underOdds),
+      },
     );
   }
   return out;
 }
 
-function retained(items, fixture, probs) {
-  if (!items.length || !probs) return [];
-  const lean = probs.home >= probs.away ? fixture.home.short : fixture.away.short;
-  const ranked = items
-    .map((item) => {
-      const both = item.pick.includes(fixture.home.short) && item.pick.includes(fixture.away.short);
-      let score = item.p >= 58 && item.p <= 78 ? 30 : 0;
-      score -= Math.abs(item.p - 70);
-      if (item.pick.includes(lean)) score += 12;
-      if (both) score -= 18;
-      if (item.p < 52) score -= 25;
-      return { item, score };
-    })
-    .sort((a, b) => b.score - a.score);
-  const kept = [ranked[0].item];
-  for (const row of ranked.slice(1)) {
-    if (kept.length >= 2) break;
-    if (row.item.p >= 58 && row.item.p <= 80 && row.score > ranked[0].score - 8) kept.push(row.item);
-  }
-  return kept;
+function retained(items) {
+  if (!items.length) return [];
+  return items.slice().sort((a, b) => b.p - a.p)[0] ? [items.slice().sort((a, b) => b.p - a.p)[0]] : [];
 }
 
 function when(fixture) {
@@ -352,14 +414,7 @@ function visible() {
 }
 
 function sentence(item) {
-  if (item.label === "1X2" || item.label === "Vainqueur") {
-    return item.pick === "Nul" ? "Match nul" : `${item.pick} gagne`;
-  }
-  if (item.label === "Double chance") {
-    return item.pick.replace(" ou nul", " ou match nul").replace(/^Nul ou /, "Match nul ou ");
-  }
-  if (item.label === "Total") return `${item.pick} buts`;
-  return item.pick;
+  return `${item.code} · ${item.title}`;
 }
 
 function cote(item) {
@@ -403,7 +458,7 @@ function renderList() {
       const line = kept[0] ? sentence(kept[0]) : "Pas de cote";
       const price = kept[0] ? cote(kept[0]) : "";
       const open = state.selected === fixture.id;
-      const more = open ? extraOdds(fixture, kept) : "";
+      const more = open && kept[0] ? `<p class="mean">${esc(kept[0].mean)}</p>${extraOdds(fixture, kept)}` : "";
       const stateLabel = fixture.status === "pre" ? "À venir" : fixture.statusText || "En cours";
       return `<article class="pick-card${open ? " open" : ""}">
         <p class="league-name">${esc(fixture.league)}</p>
@@ -429,7 +484,7 @@ function extraOdds(fixture, kept) {
   const items = reads(fixture, market(fixture)).filter((item) => !kept.includes(item));
   if (!items.length) return "";
   const rows = items
-    .map((item) => `<p><span>${esc(sentence(item))}</span><span>${esc(cote(item) || `${item.p}%`)}</span></p>`)
+    .map((item) => `<p><span>${esc(item.code)} · ${esc(item.title)}</span><span>${esc(cote(item) || `${item.p}%`)}</span></p>`)
     .join("");
   return `<div class="more">${rows}</div>`;
 }
