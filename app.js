@@ -214,19 +214,186 @@ function oddsOf(raw) {
 }
 
 async function fillOdds(fixtures) {
-  const pending = fixtures.filter((fixture) => !fixture.odds || fixture.odds.spread == null);
+  const pending = fixtures.filter((fixture) => fixture.status !== "post" && !fixture.dossier);
   let cursor = 0;
   async function worker() {
     while (cursor < pending.length) {
       const fixture = pending[cursor++];
       if (state.fixtures !== fixtures) return;
-      fixture.odds = mergeOdds(fixture.odds, await summaryOdds(fixture));
-      fixture.oddsChecked = true;
+      await readDossier(fixture);
       if (state.fixtures !== fixtures) return;
       renderList();
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
+}
+
+async function readDossier(fixture) {
+  try {
+    const res = await fetch(
+      `https://site.api.espn.com/apis/site/v2/sports/${sportPath(fixture.sport)}/${fixture.slug}/summary?event=${fixture.id}`,
+    );
+    if (!res.ok) return;
+    const payload = await res.json();
+    fixture.odds = mergeOdds(fixture.odds, oddsOf(payload.pickcenter) || oddsOf(payload.odds));
+    fixture.oddsChecked = true;
+    const dossier = dossierFrom(payload, fixture);
+    const lists = await Promise.all(
+      [dossier.home, dossier.away].map(async (side) => {
+        if (!side.id) return [];
+        try {
+          const r = await fetch(
+            `https://site.api.espn.com/apis/site/v2/sports/${sportPath(fixture.sport)}/${fixture.slug}/teams/${side.id}/injuries`,
+          );
+          if (!r.ok) return [];
+          return absenceNames(await r.json(), side.label);
+        } catch {
+          return [];
+        }
+      }),
+    );
+    dossier.absences = lists.flat();
+    fixture.dossier = dossier;
+    if (dossier.home.form) fixture.home.form = dossier.home.form;
+    if (dossier.away.form) fixture.away.form = dossier.away.form;
+  } catch {
+    fixture.oddsChecked = true;
+  }
+}
+
+function dossierFrom(payload, fixture) {
+  const comps = payload.header?.competitions?.[0]?.competitors || [];
+  const pack = (ha, label) => {
+    const row = comps.find((item) => item.homeAway === ha);
+    const id = row?.team?.id || "";
+    const table = rankOf(payload.standings, id);
+    const five = (payload.lastFiveGames || []).find((game) => String(game.team?.id) === String(id));
+    return {
+      id,
+      label,
+      form: typeof row?.form === "string" ? row.form : "",
+      rank: table?.rank ?? null,
+      record: table?.record || "",
+      last: (five?.events || []).slice(0, 3).map((event) => ({
+        opp: event.opponent?.displayName || "",
+        result: event.gameResult || "",
+        score: event.score || "",
+      })),
+    };
+  };
+  const home = pack("home", fixture.home.short);
+  const away = pack("away", fixture.away.short);
+  return {
+    home,
+    away,
+    h2h: h2hOf(payload.seasonseries?.[0], home.id, away.id, fixture.home.short, fixture.away.short),
+    absences: [],
+    ready: true,
+  };
+}
+
+function rankOf(standings, teamId) {
+  const entries = standings?.groups?.[0]?.standings?.entries || [];
+  const row = entries.find((entry) => String(entry.id) === String(teamId));
+  if (!row) return null;
+  const rank = row.stats?.find((stat) => stat.name === "rank");
+  const overall = row.stats?.find((stat) => stat.name === "overall");
+  return { rank: num(rank?.value), record: overall?.displayValue || "" };
+}
+
+function h2hOf(series, homeId, awayId, homeName, awayName) {
+  const events = series?.events || [];
+  let homeWins = 0;
+  let awayWins = 0;
+  let draws = 0;
+  for (const event of events) {
+    const homeScore = Number(event.homeTeamScore);
+    const awayScore = Number(event.awayTeamScore);
+    if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore)) continue;
+    const fixtureHomeScore = String(event.homeTeamId) === String(homeId) ? homeScore : awayScore;
+    const fixtureAwayScore = String(event.homeTeamId) === String(homeId) ? awayScore : homeScore;
+    if (String(event.homeTeamId) !== String(homeId) && String(event.awayTeamId) !== String(homeId)) continue;
+    if (fixtureHomeScore > fixtureAwayScore) homeWins += 1;
+    else if (fixtureHomeScore < fixtureAwayScore) awayWins += 1;
+    else draws += 1;
+  }
+  const total = homeWins + awayWins + draws;
+  if (!total) return "";
+  return `Sur ${total} confrontations, ${homeName} en a gagné ${homeWins}, ${awayName} ${awayWins}, ${draws} nul${draws > 1 ? "s" : ""}.`;
+}
+
+function absenceNames(data, team) {
+  const rows = data?.injuries || data?.items || [];
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .slice(0, 4)
+    .map((row) => {
+      const name = row.athlete?.displayName || row.athlete?.fullName || row.displayName;
+      if (!name) return "";
+      const status = row.status || row.type?.description || "";
+      return status ? `${name} (${team}, ${status})` : `${name} (${team})`;
+    })
+    .filter(Boolean);
+}
+
+function formPoints(form) {
+  return String(form || "")
+    .slice(-5)
+    .split("")
+    .reduce((sum, mark) => sum + (mark === "W" ? 3 : mark === "D" ? 1 : 0), 0);
+}
+
+function rankText(rank) {
+  return rank === 1 ? "1er" : `${rank}e`;
+}
+
+function analyse(fixture) {
+  const probs = market(fixture);
+  const items = reads(fixture, probs);
+  if (!items.length) return { pick: null, text: fixture.oddsChecked ? "Pas de cote pour ce match." : "Lecture du dossier…" };
+  const dossier = fixture.dossier;
+  let pool = items;
+  const bits = [];
+  if (dossier?.ready) {
+    bits.push(sideLine(fixture.home.short, dossier.home));
+    bits.push(sideLine(fixture.away.short, dossier.away));
+    if (dossier.h2h) bits.push(dossier.h2h);
+    bits.push(
+      dossier.absences.length
+        ? `Absences listées : ${dossier.absences.join(", ")}.`
+        : "Aucune absence listée. La compo n'est pas encore sortie.",
+    );
+    const fav = probs.home >= probs.away ? "home" : "away";
+    const other = fav === "home" ? "away" : "home";
+    const shaky =
+      dossier[fav].form &&
+      dossier[other].form &&
+      formPoints(dossier[fav].form) + 4 <= formPoints(dossier[other].form) &&
+      dossier[fav].rank &&
+      dossier[other].rank &&
+      dossier[fav].rank > dossier[other].rank + 3;
+    if (shaky) {
+      const name = fixture[fav].short;
+      const code = fav === "home" ? "1" : "2";
+      pool = items.filter((item) => item.code !== code && item.title !== name);
+      if (!pool.length) pool = items;
+      bits.push(`${name} est favori aux cotes, mais la forme et le classement penchent de l'autre côté.`);
+    }
+  } else {
+    bits.push("Lecture du dossier : forme, classement, confrontations et absences.");
+  }
+  const pick = pool.slice().sort((a, b) => b.p - a.p)[0];
+  return { pick, text: bits.filter(Boolean).join(" ") };
+}
+
+function sideLine(name, side) {
+  const parts = [];
+  if (side.form) parts.push(`forme ${formText(side.form)}`);
+  if (side.rank) parts.push(rankText(side.rank));
+  if (side.record) parts.push(side.record);
+  const last = side.last?.find((game) => game.opp);
+  if (last) parts.push(`dernier ${last.result === "W" ? "V" : last.result === "L" ? "D" : "N"} ${last.score} contre ${last.opp}`);
+  return parts.length ? `${name} : ${parts.join(", ")}.` : "";
 }
 
 function mergeOdds(base, extra) {
@@ -453,19 +620,21 @@ function renderList() {
   }
   listEl.innerHTML = rows
     .map((fixture) => {
-      const probs = market(fixture);
-      const kept = fixture.status === "post" ? [] : retained(reads(fixture, probs), fixture, probs);
-      const line = kept[0] ? sentence(kept[0]) : "Pas de cote";
-      const price = kept[0] ? cote(kept[0]) : "";
+      const read = analyse(fixture);
+      const pick = read.pick;
+      const line = pick ? sentence(pick) : "Pas de cote";
+      const price = pick ? cote(pick) : "";
       const open = state.selected === fixture.id;
-      const more = open && kept[0] ? `<p class="mean">${esc(kept[0].mean)}</p>${extraOdds(fixture, kept)}` : "";
+      const more = `${read.text ? `<p class="mean">${esc(read.text)}</p>` : ""}${open && pick ? extraOdds(fixture, [pick]) : ""}`;
       const stateLabel = fixture.status === "pre" ? "À venir" : fixture.statusText || "En cours";
+      const homeForm = formText(fixture.dossier?.home.form || fixture.home.form);
+      const awayForm = formText(fixture.dossier?.away.form || fixture.away.form);
       return `<article class="pick-card${open ? " open" : ""}">
         <p class="league-name">${esc(fixture.league)}</p>
         <div class="versus">
-          <div class="club">${crest(fixture.home)}<span>${esc(fixture.home.name)}</span></div>
+          <div class="club">${crest(fixture.home)}<span>${esc(fixture.home.name)}</span>${homeForm ? `<span class="form">${esc(homeForm)}</span>` : ""}</div>
           <div class="kick"><strong>${esc(when(fixture))}</strong><span>${esc(stateLabel)}</span></div>
-          <div class="club">${crest(fixture.away)}<span>${esc(fixture.away.name)}</span></div>
+          <div class="club">${crest(fixture.away)}<span>${esc(fixture.away.name)}</span>${awayForm ? `<span class="form">${esc(awayForm)}</span>` : ""}</div>
         </div>
         <button type="button" class="take" data-id="${esc(fixture.id)}">${esc(line)}${price ? ` · ${esc(price)}` : ""}</button>
         ${more}
