@@ -274,19 +274,30 @@ function dossierFrom(payload, fixture) {
       form: typeof row?.form === "string" ? row.form : "",
       rank: table?.rank ?? null,
       record: table?.record || "",
-      last: (five?.events || []).slice(0, 3).map((event) => ({
-        opp: event.opponent?.displayName || "",
-        result: event.gameResult || "",
-        score: event.score || "",
-      })),
+      last: (five?.events || []).slice(0, 3).map((event) => {
+        const homeScore = Number(event.homeTeamScore);
+        const awayScore = Number(event.awayTeamScore);
+        const atHome = String(event.homeTeamId) === String(id);
+        return {
+          opp: event.opponent?.displayName || "",
+          result: event.gameResult || "",
+          score: event.score || "",
+          gf: atHome ? homeScore : awayScore,
+          ga: atHome ? awayScore : homeScore,
+          goals: Number.isFinite(homeScore) && Number.isFinite(awayScore) ? homeScore + awayScore : null,
+        };
+      }),
     };
   };
   const home = pack("home", fixture.home.short);
   const away = pack("away", fixture.away.short);
+  const h2h = h2hOf(payload.seasonseries?.[0], home.id, away.id, fixture.home.short, fixture.away.short);
   return {
     home,
     away,
-    h2h: h2hOf(payload.seasonseries?.[0], home.id, away.id, fixture.home.short, fixture.away.short),
+    h2h: h2h.text,
+    h2hHome: h2h.homeWins,
+    h2hAway: h2h.awayWins,
     absences: [],
     ready: true,
   };
@@ -318,8 +329,12 @@ function h2hOf(series, homeId, awayId, homeName, awayName) {
     else draws += 1;
   }
   const total = homeWins + awayWins + draws;
-  if (!total) return "";
-  return `Sur ${total} confrontations, ${homeName} en a gagné ${homeWins}, ${awayName} ${awayWins}, ${draws} nul${draws > 1 ? "s" : ""}.`;
+  if (!total) return { text: "", homeWins: 0, awayWins: 0 };
+  return {
+    homeWins,
+    awayWins,
+    text: `Sur ${total} confrontations, ${homeName} en a gagné ${homeWins}, ${awayName} ${awayWins}, ${draws} nul${draws > 1 ? "s" : ""}.`,
+  };
 }
 
 function absenceNames(data, team) {
@@ -350,40 +365,80 @@ function rankText(rank) {
 function analyse(fixture) {
   const probs = market(fixture);
   const items = reads(fixture, probs);
-  if (!items.length) return { pick: null, text: fixture.oddsChecked ? "Pas de cote pour ce match." : "Lecture du dossier…" };
   const dossier = fixture.dossier;
-  let pool = items;
-  const bits = [];
-  if (dossier?.ready) {
-    bits.push(sideLine(fixture.home.short, dossier.home));
-    bits.push(sideLine(fixture.away.short, dossier.away));
-    if (dossier.h2h) bits.push(dossier.h2h);
-    bits.push(
-      dossier.absences.length
-        ? `Absences listées : ${dossier.absences.join(", ")}.`
-        : "Aucune absence listée. La compo n'est pas encore sortie.",
-    );
-    const fav = probs.home >= probs.away ? "home" : "away";
-    const other = fav === "home" ? "away" : "home";
-    const shaky =
-      dossier[fav].form &&
-      dossier[other].form &&
-      formPoints(dossier[fav].form) + 4 <= formPoints(dossier[other].form) &&
-      dossier[fav].rank &&
-      dossier[other].rank &&
-      dossier[fav].rank > dossier[other].rank + 3;
-    if (shaky) {
-      const name = fixture[fav].short;
-      const code = fav === "home" ? "1" : "2";
-      pool = items.filter((item) => item.code !== code && item.title !== name);
-      if (!pool.length) pool = items;
-      bits.push(`${name} est favori aux cotes, mais la forme et le classement penchent de l'autre côté.`);
+  if (!dossier?.ready) return { pick: null, text: "Lecture du dossier…" };
+  if (!items.length) return { pick: null, text: "Pas de cote pour ce match." };
+  const verdict = decide(items, fixture, probs, dossier);
+  const facts = [
+    sideLine(fixture.home.short, dossier.home),
+    sideLine(fixture.away.short, dossier.away),
+    dossier.h2h,
+    dossier.absences.length
+      ? `Absences listées : ${dossier.absences.join(", ")}.`
+      : "Aucune absence listée. La compo n'est pas encore sortie.",
+  ].filter(Boolean);
+  return { pick: verdict.pick, text: `${verdict.why} ${facts.join(" ")}` };
+}
+
+function weight(side, winPct, h2hWins) {
+  let score = (h2hWins || 0) * 2;
+  if (side.form) score += formPoints(side.form);
+  if (side.rank) score += Math.max(0, 20 - side.rank);
+  if (winPct != null) score += winPct / 5;
+  for (const absence of side.absences || []) if (absence) score -= 4;
+  return score;
+}
+
+function decide(items, fixture, probs, dossier) {
+  const homeAbs = dossier.absences.filter((item) => item.includes(`(${fixture.home.short}`));
+  const awayAbs = dossier.absences.filter((item) => item.includes(`(${fixture.away.short}`));
+  dossier.home.absences = homeAbs;
+  dossier.away.absences = awayAbs;
+  const home = weight(dossier.home, probs.home, dossier.h2hHome);
+  const away = weight(dossier.away, probs.away, dossier.h2hAway);
+  const fav = home >= away ? "home" : "away";
+  const lead = Math.abs(home - away);
+  const name = fixture[fav].short;
+  const hurt = (fav === "home" ? homeAbs : awayAbs).length > 0;
+  const by = (code) => items.find((item) => item.code === code);
+  const handicap =
+    fav === "home" && fixture.odds?.spread < 0
+      ? items.find((item) => item.code.startsWith("Handicap 1"))
+      : fav === "away" && fixture.odds?.spread > 0
+        ? items.find((item) => item.code.startsWith("Handicap 2"))
+        : null;
+  const margins = (dossier[fav].last || [])
+    .filter((game) => game.result === "W" && Number.isFinite(game.gf) && Number.isFinite(game.ga))
+    .map((game) => game.gf - game.ga);
+  const margin = margins.length ? margins.reduce((sum, n) => sum + n, 0) / margins.length : 0;
+  if (lead >= 8 && !hurt) {
+    if (margin >= 2 && handicap) {
+      return { pick: handicap, why: `${name} domine le dossier, et gagne avec de l'écart. Handicap, pas la simple victoire.` };
     }
-  } else {
-    bits.push("Lecture du dossier : forme, classement, confrontations et absences.");
+    const win = by(fav === "home" ? "1" : "2");
+    if (win) return { pick: win, why: `${name} est devant sur la forme, le classement et les cotes. Victoire sèche.` };
   }
-  const pick = pool.slice().sort((a, b) => b.p - a.p)[0];
-  return { pick, text: bits.filter(Boolean).join(" ") };
+  if (lead >= 3) {
+    const dc = by(fav === "home" ? "1X" : "X2") || by(fav === "home" ? "1" : "2");
+    if (dc) {
+      return {
+        pick: dc,
+        why: hurt
+          ? `${name} a l'avantage, mais avec des absences. Pas de victoire sèche.`
+          : `${name} a l'avantage, sans que ce soit assez net pour la victoire sèche.`,
+      };
+    }
+  }
+  const games = [...dossier.home.last, ...dossier.away.last].map((game) => game.goals).filter((n) => Number.isFinite(n));
+  const pace = games.length >= 3 ? games.reduce((sum, n) => sum + n, 0) / games.length : null;
+  const over = items.find((item) => item.code.startsWith("Plus de"));
+  const under = items.find((item) => item.code.startsWith("Moins de"));
+  if (pace != null && pace >= 3 && over) return { pick: over, why: "Rien ne départage les deux équipes. Les matchs récents sont ouverts." };
+  if (pace != null && pace <= 2.2 && under) return { pick: under, why: "Rien ne départage les deux équipes. Les matchs récents sont fermés." };
+  const draw = by("X");
+  if (draw && probs.draw >= 28) return { pick: draw, why: "Les dossiers se valent, et le nul est une issue réelle." };
+  const either = by("12") || by("1") || by("2");
+  return { pick: either, why: "Les dossiers se valent. Un vainqueur, sans choisir qui." };
 }
 
 function sideLine(name, side) {
@@ -622,7 +677,7 @@ function renderList() {
     .map((fixture) => {
       const read = analyse(fixture);
       const pick = read.pick;
-      const line = pick ? sentence(pick) : "Pas de cote";
+      const line = pick ? sentence(pick) : read.text.startsWith("Lecture") ? "Lecture du dossier…" : "Pas de cote";
       const price = pick ? cote(pick) : "";
       const open = state.selected === fixture.id;
       const more = `${read.text ? `<p class="mean">${esc(read.text)}</p>` : ""}${open && pick ? extraOdds(fixture, [pick]) : ""}`;
