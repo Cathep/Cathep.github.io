@@ -827,7 +827,7 @@ function ticket(rows) {
   const ready = rows
     .map((fixture) => {
       const read = analyse(fixture);
-      return read.pick ? { fixture, pick: read.pick } : null;
+      return read.pick ? { fixture, pick: read.pick, text: read.text } : null;
     })
     .filter(Boolean)
     .sort((a, b) => b.pick.p - a.pick.p);
@@ -844,7 +844,8 @@ function ticket(rows) {
         <div class="club">${crest(montante.fixture.away)}<span>${esc(montante.fixture.away.name)}</span></div>
       </div>
       <button type="button" class="take" data-id="${esc(montante.fixture.id)}">${esc(sentence(montante.pick))} · ${montante.pick.p} %${cote(montante.pick) ? ` · ${esc(cote(montante.pick))}` : ""}</button>
-      <p class="mean">${esc(montante.pick.mean)} C'est le pronostic le plus solide de la journée.</p>
+      <button type="button" class="fold" data-id="${esc(montante.fixture.id)}">${state.selected === montante.fixture.id ? "Réduire" : "Développer"}</button>
+      ${state.selected === montante.fixture.id ? `<p class="mean">${esc(montante.text || montante.pick.mean)}</p>` : ""}
     </article>`;
   if (legs.length < 2) return montanteCard;
   const lines = legs
@@ -901,7 +902,9 @@ function renderList() {
       const line = pick ? `${sentence(pick)} · ${pick.p} %` : read.text;
       const price = pick ? cote(pick) : "";
       const open = state.selected === fixture.id;
-      const more = `${read.text ? `<p class="mean">${esc(read.text)}</p>` : ""}${open && pick ? extraOdds(fixture, [pick]) : ""}`;
+      const detail = open
+        ? `${read.text ? `<p class="mean">${esc(read.text)}</p>` : ""}${pick ? extraOdds(fixture, [pick]) : ""}`
+        : "";
       const homeForm = formText(fixture.dossier?.home.form || fixture.home.form);
       const awayForm = formText(fixture.dossier?.away.form || fixture.away.form);
       const liveScore = fixture.status !== "pre";
@@ -914,12 +917,13 @@ function renderList() {
           <div class="kick${fixture.status === "in" ? " live" : ""}"><strong>${esc(clockText)}</strong><span>${esc(stateLabel)}</span></div>
           <div class="club">${crest(fixture.away)}<span>${esc(fixture.away.name)}</span>${awayForm ? `<span class="form">${esc(awayForm)}</span>` : ""}</div>
         </div>
-        <button type="button" class="take" data-id="${esc(fixture.id)}">${esc(line)}${price ? ` · ${esc(price)}` : ""}</button>
-        ${more}
+        <button type="button" class="take">${esc(line)}${price ? ` · ${esc(price)}` : ""}</button>
+        <button type="button" class="fold" data-id="${esc(fixture.id)}">${open ? "Réduire" : "Développer"}</button>
+        ${detail}
       </article>`;
     })
     .join("");
-  listEl.querySelectorAll(".take").forEach((button) => {
+  listEl.querySelectorAll(".fold").forEach((button) => {
     button.addEventListener("click", () => {
       state.selected = state.selected === button.dataset.id ? null : button.dataset.id;
       renderList();

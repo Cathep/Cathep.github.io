@@ -118,6 +118,15 @@ img { display: block; }
 .legs span { color: var(--muted); font-size: 13px; }
 .legs strong { font-size: 15px; font-weight: 600; }
 .mean { margin: 10px 2px 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.fold {
+  display: block;
+  margin: 8px auto 0;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+}
 .more { margin-top: 8px; display: grid; gap: 6px; }
 .more p {
   display: flex;
