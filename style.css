@@ -103,6 +103,20 @@ img { display: block; }
   font-weight: 600;
   font-size: 15px;
 }
+.stake {
+  margin: 12px 0 0;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--buy);
+  color: #062015;
+  font-weight: 600;
+}
+.legs { display: grid; gap: 10px; }
+.legs p { margin: 0; display: grid; gap: 2px; }
+.legs span { color: var(--muted); font-size: 13px; }
+.legs strong { font-size: 15px; font-weight: 600; }
 .mean { margin: 10px 2px 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
 .more { margin-top: 8px; display: grid; gap: 6px; }
 .more p {

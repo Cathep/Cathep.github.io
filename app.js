@@ -817,6 +817,49 @@ function sentence(item) {
   return `${item.code} · ${item.title}`;
 }
 
+function comboCote(rows) {
+  const nums = rows.map((row) => Number(row.pick.price));
+  if (nums.some((n) => !Number.isFinite(n) || n <= 1)) return "";
+  return nums.reduce((total, n) => total * n, 1).toFixed(2).replace(".", ",");
+}
+
+function ticket(rows) {
+  const ready = rows
+    .map((fixture) => {
+      const read = analyse(fixture);
+      return read.pick ? { fixture, pick: read.pick } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.pick.p - a.pick.p);
+  if (!ready.length) return "";
+  const montante = ready[0];
+  const others = ready.filter((row) => row.fixture.id !== montante.fixture.id);
+  const priced = others.filter((row) => row.pick.price);
+  const legs = (priced.length >= 2 ? priced : others).slice(0, 3);
+  const montanteCard = `<article class="pick-card">
+      <p class="league-name">Montante · le match à jouer seul</p>
+      <div class="versus">
+        <div class="club">${crest(montante.fixture.home)}<span>${esc(montante.fixture.home.name)}</span></div>
+        <div class="kick"><strong>${esc(when(montante.fixture))}</strong><span>${esc(montante.fixture.league)}</span></div>
+        <div class="club">${crest(montante.fixture.away)}<span>${esc(montante.fixture.away.name)}</span></div>
+      </div>
+      <button type="button" class="take" data-id="${esc(montante.fixture.id)}">${esc(sentence(montante.pick))} · ${montante.pick.p} %${cote(montante.pick) ? ` · ${esc(cote(montante.pick))}` : ""}</button>
+      <p class="mean">${esc(montante.pick.mean)} C'est le pronostic le plus solide de la journée.</p>
+    </article>`;
+  if (legs.length < 2) return montanteCard;
+  const lines = legs
+    .map(
+      (row) => `<p><span>${esc(when(row.fixture))} · ${esc(row.fixture.home.name)} – ${esc(row.fixture.away.name)}</span><strong>${esc(sentence(row.pick))}${cote(row.pick) ? ` · ${esc(cote(row.pick))}` : ""}</strong></p>`,
+    )
+    .join("");
+  const price = comboCote(legs);
+  return `<article class="pick-card">
+      <p class="league-name">Combiné du jour · ${legs.length} sélections</p>
+      <div class="legs">${lines}</div>
+      <p class="stake">${price ? `Cote combinée ${esc(price)}` : "Cote combinée pas encore disponible"}</p>
+    </article>${montanteCard}`;
+}
+
 function cote(item) {
   return item.price ? item.price.replace(".", ",") : "";
 }
@@ -851,7 +894,7 @@ function renderList() {
     listEl.innerHTML = `<p class="empty">Rien à prendre pour ce jour.</p>`;
     return;
   }
-  listEl.innerHTML = rows
+  listEl.innerHTML = ticket(rows) + rows
     .map((fixture) => {
       const read = analyse(fixture);
       const pick = read.pick;
