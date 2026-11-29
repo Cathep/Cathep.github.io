@@ -363,21 +363,10 @@ function rankText(rank) {
 }
 
 function analyse(fixture) {
-  const probs = market(fixture);
-  const items = reads(fixture, probs);
-  const dossier = fixture.dossier;
-  if (!dossier?.ready) return { pick: null, text: "Lecture du dossier…" };
-  if (!items.length) return { pick: null, text: "Pas de cote pour ce match." };
-  const verdict = decide(items, fixture, probs, dossier);
-  const facts = [
-    sideLine(fixture.home.short, dossier.home),
-    sideLine(fixture.away.short, dossier.away),
-    dossier.h2h,
-    dossier.absences.length
-      ? `Absences listées : ${dossier.absences.join(", ")}.`
-      : "Aucune absence listée. La compo n'est pas encore sortie.",
-  ].filter(Boolean);
-  return { pick: verdict.pick, text: `${verdict.why} ${facts.join(" ")}` };
+  const items = reads(fixture, market(fixture));
+  if (!items.length) return { pick: null, text: fixture.oddsChecked ? "Pas de cote pour ce match." : "Lecture des cotes…" };
+  const pick = items.slice().sort((a, b) => b.p - a.p)[0];
+  return { pick, text: `${pick.mean} C'est le plus probable, parmi la victoire, le nul, la double chance, le handicap et le total.` };
 }
 
 function weight(side, winPct, h2hWins) {
@@ -677,7 +666,7 @@ function renderList() {
     .map((fixture) => {
       const read = analyse(fixture);
       const pick = read.pick;
-      const line = pick ? sentence(pick) : read.text.startsWith("Lecture") ? "Lecture du dossier…" : "Pas de cote";
+      const line = pick ? `${sentence(pick)} · ${pick.p} %` : read.text;
       const price = pick ? cote(pick) : "";
       const open = state.selected === fixture.id;
       const more = `${read.text ? `<p class="mean">${esc(read.text)}</p>` : ""}${open && pick ? extraOdds(fixture, [pick]) : ""}`;
@@ -705,10 +694,12 @@ function renderList() {
 }
 
 function extraOdds(fixture, kept) {
-  const items = reads(fixture, market(fixture)).filter((item) => !kept.includes(item));
+  const items = reads(fixture, market(fixture))
+    .filter((item) => !kept.some((pick) => pick.code === item.code))
+    .sort((a, b) => b.p - a.p);
   if (!items.length) return "";
   const rows = items
-    .map((item) => `<p><span>${esc(item.code)} · ${esc(item.title)}</span><span>${esc(cote(item) || `${item.p}%`)}</span></p>`)
+    .map((item) => `<p><span>${esc(item.code)} · ${esc(item.title)}</span><span>${item.p} %${cote(item) ? ` · ${esc(cote(item))}` : ""}</span></p>`)
     .join("");
   return `<div class="more">${rows}</div>`;
 }
