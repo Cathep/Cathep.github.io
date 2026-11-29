@@ -90,6 +90,7 @@ img { display: block; }
 }
 .kick { text-align: center; padding-top: 6px; }
 .kick strong { display: block; font-size: 28px; letter-spacing: -0.04em; line-height: 1; }
+.kick.live strong { color: var(--buy); }
 .kick span { color: var(--muted); font-size: 13px; }
 .take {
   width: 100%;

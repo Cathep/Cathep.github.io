@@ -101,6 +101,24 @@ function loadPack() {
   return packPromise;
 }
 
+async function fetchBoards(sport, date) {
+  const ymd = date.replaceAll("-", "");
+  const boards = await Promise.all(
+    LEAGUES[sport].map(async ([slug, name]) => {
+      try {
+        const res = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/${sportPath(sport)}/${slug}/scoreboard?dates=${ymd}`,
+        );
+        if (!res.ok) return [];
+        return parseBoard(await res.json(), sport, slug, name);
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return boards.flat();
+}
+
 async function load() {
   dayEl.textContent = new Intl.DateTimeFormat("fr-FR", {
     weekday: "long",
@@ -109,24 +127,10 @@ async function load() {
     timeZone: "Europe/Paris",
   }).format(new Date(`${state.date}T12:00:00Z`));
   listEl.innerHTML = `<p class="empty">Chargement des matchs…</p>`;
-  const ymd = state.date.replaceAll("-", "");
   const packed = (await loadPack())?.days?.[state.date]?.[state.sport] || [];
   state.fixtures = packed.slice().sort((a, b) => a.start.localeCompare(b.start));
   renderList();
-  const boards = await Promise.all(
-    LEAGUES[state.sport].map(async ([slug, name]) => {
-      try {
-        const res = await fetch(
-          `https://site.api.espn.com/apis/site/v2/sports/${sportPath(state.sport)}/${slug}/scoreboard?dates=${ymd}`,
-        );
-        if (!res.ok) return [];
-        return parseBoard(await res.json(), state.sport, slug, name);
-      } catch {
-        return [];
-      }
-    }),
-  );
-  const live = boards.flat();
+  const live = await fetchBoards(state.sport, state.date);
   if (!live.length) {
     if (!state.fixtures.length) renderList();
     return;
@@ -134,6 +138,27 @@ async function load() {
   state.fixtures = live.sort((a, b) => a.start.localeCompare(b.start));
   renderList();
   fillOdds(state.fixtures);
+}
+
+async function refreshLive() {
+  const date = state.date;
+  const sport = state.sport;
+  const rows = await fetchBoards(sport, date);
+  if (date !== state.date || sport !== state.sport || !rows.length) return;
+  const known = new Map(state.fixtures.map((fixture) => [fixture.id, fixture]));
+  let changed = false;
+  for (const row of rows) {
+    const prev = known.get(row.id);
+    if (!prev) continue;
+    if (prev.status !== row.status || prev.home.score !== row.home.score || prev.away.score !== row.away.score || prev.statusText !== row.statusText) {
+      prev.status = row.status;
+      prev.statusText = row.statusText;
+      prev.home.score = row.home.score;
+      prev.away.score = row.away.score;
+      changed = true;
+    }
+  }
+  if (changed) renderList();
 }
 
 function parseBoard(payload, sport, slug, name) {
@@ -363,10 +388,33 @@ function rankText(rank) {
 }
 
 function analyse(fixture) {
-  const items = reads(fixture, market(fixture));
+  const probs = market(fixture);
+  const items = reads(fixture, probs);
   if (!items.length) return { pick: null, text: fixture.oddsChecked ? "Pas de cote pour ce match." : "Lecture des cotes…" };
-  const pick = items.slice().sort((a, b) => b.p - a.p)[0];
-  return { pick, text: `${pick.mean} C'est le plus probable, parmi la victoire, le nul, la double chance, le handicap et le total.` };
+  if (fixture.dossier?.ready) {
+    const verdict = decide(items, fixture, probs, fixture.dossier);
+    return { pick: verdict.pick, text: verdict.pick ? `${verdict.why} ${verdict.pick.mean}` : verdict.why };
+  }
+  return oddsLean(items, probs, fixture);
+}
+
+function oddsLean(items, probs, fixture) {
+  const by = (code) => items.find((item) => item.code === code);
+  const gap = probs.home - probs.away;
+  if (gap >= 18) {
+    const pick = probs.home >= 62 ? by("1") : by("1X");
+    if (pick) return { pick, text: `${fixture.home.short} est clairement devant aux cotes. ${pick.mean}` };
+  }
+  if (gap <= -18) {
+    const pick = probs.away >= 62 ? by("2") : by("X2");
+    if (pick) return { pick, text: `${fixture.away.short} est clairement devant aux cotes. ${pick.mean}` };
+  }
+  const over = items.find((item) => item.code.startsWith("Plus de"));
+  const under = items.find((item) => item.code.startsWith("Moins de"));
+  if (over && over.p >= 56) return { pick: over, text: `Le marché voit du jeu. ${over.mean}` };
+  if (under && under.p >= 56) return { pick: under, text: `Le marché voit un match fermé. ${under.mean}` };
+  const pick = gap >= 0 ? by("1X") || by("1") : by("X2") || by("2");
+  return { pick, text: pick ? `Match serré, je ne prends pas la victoire sèche. ${pick.mean}` : "Pas de cote." };
 }
 
 function weight(side, winPct, h2hWins) {
@@ -390,20 +438,23 @@ function decide(items, fixture, probs, dossier) {
   const name = fixture[fav].short;
   const hurt = (fav === "home" ? homeAbs : awayAbs).length > 0;
   const by = (code) => items.find((item) => item.code === code);
+  const line = fixture.odds?.spread;
   const handicap =
-    fav === "home" && fixture.odds?.spread < 0
+    fav === "home" && line < 0
       ? items.find((item) => item.code.startsWith("Handicap 1"))
-      : fav === "away" && fixture.odds?.spread > 0
+      : fav === "away" && line > 0
         ? items.find((item) => item.code.startsWith("Handicap 2"))
         : null;
+  const deep = handicap && Math.abs(line) >= (fixture.sport === "football" ? 1 : 4);
   const margins = (dossier[fav].last || [])
     .filter((game) => game.result === "W" && Number.isFinite(game.gf) && Number.isFinite(game.ga))
     .map((game) => game.gf - game.ga);
   const margin = margins.length ? margins.reduce((sum, n) => sum + n, 0) / margins.length : 0;
+  const need = fixture.sport === "football" ? 1.5 : Math.abs(line || 99);
+  if (lead >= 8 && !hurt && margin >= need && deep) {
+    return { pick: handicap, why: `${name} gagne souvent avec de l'écart. Je prends le handicap, pas la simple victoire.` };
+  }
   if (lead >= 8 && !hurt) {
-    if (margin >= 2 && handicap) {
-      return { pick: handicap, why: `${name} domine le dossier, et gagne avec de l'écart. Handicap, pas la simple victoire.` };
-    }
     const win = by(fav === "home" ? "1" : "2");
     if (win) return { pick: win, why: `${name} est devant sur la forme, le classement et les cotes. Victoire sèche.` };
   }
@@ -422,8 +473,11 @@ function decide(items, fixture, probs, dossier) {
   const pace = games.length >= 3 ? games.reduce((sum, n) => sum + n, 0) / games.length : null;
   const over = items.find((item) => item.code.startsWith("Plus de"));
   const under = items.find((item) => item.code.startsWith("Moins de"));
-  if (pace != null && pace >= 3 && over) return { pick: over, why: "Rien ne départage les deux équipes. Les matchs récents sont ouverts." };
-  if (pace != null && pace <= 2.2 && under) return { pick: under, why: "Rien ne départage les deux équipes. Les matchs récents sont fermés." };
+  const mark = fixture.odds?.total;
+  const openGame = fixture.sport === "football" ? pace >= 3 : pace != null && mark != null && pace >= mark + 8;
+  const shutGame = fixture.sport === "football" ? pace != null && pace <= 2.2 : pace != null && mark != null && pace <= mark - 8;
+  if (openGame && over) return { pick: over, why: "Les deux se valent. Leurs derniers matchs sont ouverts, je prends le total." };
+  if (shutGame && under) return { pick: under, why: "Les deux se valent. Leurs derniers matchs sont fermés, je prends le total." };
   const draw = by("X");
   if (draw && probs.draw >= 28) return { pick: draw, why: "Les dossiers se valent, et le nul est une issue réelle." };
   const either = by("12") || by("1") || by("2");
@@ -670,14 +724,16 @@ function renderList() {
       const price = pick ? cote(pick) : "";
       const open = state.selected === fixture.id;
       const more = `${read.text ? `<p class="mean">${esc(read.text)}</p>` : ""}${open && pick ? extraOdds(fixture, [pick]) : ""}`;
-      const stateLabel = fixture.status === "pre" ? "À venir" : fixture.statusText || "En cours";
       const homeForm = formText(fixture.dossier?.home.form || fixture.home.form);
       const awayForm = formText(fixture.dossier?.away.form || fixture.away.form);
+      const liveScore = fixture.status !== "pre";
+      const clockText = liveScore ? `${fixture.home.score || 0} – ${fixture.away.score || 0}` : when(fixture);
+      const stateLabel = fixture.status === "pre" ? "À venir" : fixture.status === "in" ? fixture.statusText || "Direct" : fixture.statusText;
       return `<article class="pick-card${open ? " open" : ""}">
         <p class="league-name">${esc(fixture.league)}</p>
         <div class="versus">
           <div class="club">${crest(fixture.home)}<span>${esc(fixture.home.name)}</span>${homeForm ? `<span class="form">${esc(homeForm)}</span>` : ""}</div>
-          <div class="kick"><strong>${esc(when(fixture))}</strong><span>${esc(stateLabel)}</span></div>
+          <div class="kick${fixture.status === "in" ? " live" : ""}"><strong>${esc(clockText)}</strong><span>${esc(stateLabel)}</span></div>
           <div class="club">${crest(fixture.away)}<span>${esc(fixture.away.name)}</span>${awayForm ? `<span class="form">${esc(awayForm)}</span>` : ""}</div>
         </div>
         <button type="button" class="take" data-id="${esc(fixture.id)}">${esc(line)}${price ? ` · ${esc(price)}` : ""}</button>
@@ -706,3 +762,4 @@ function extraOdds(fixture, kept) {
 
 renderChips();
 load();
+setInterval(refreshLive, 45000);
