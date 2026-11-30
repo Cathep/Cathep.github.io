@@ -129,6 +129,7 @@ async function load() {
   }).format(new Date(`${state.date}T12:00:00Z`));
   listEl.innerHTML = `<p class="empty">Chargement des matchs…</p>`;
   state.slip = null;
+  restoreSlip();
   const packed = (await loadPack())?.days?.[state.date]?.[state.sport] || [];
   state.fixtures = packed.slice().sort((a, b) => a.start.localeCompare(b.start));
   renderList();
@@ -824,6 +825,27 @@ function sentence(item) {
   return `${item.code} · ${item.title}`;
 }
 
+function slipKey() {
+  return `${state.date}|${state.sport}`;
+}
+
+function restoreSlip() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("cadrage-slip") || "null");
+    if (saved?.key === slipKey() && saved.montante?.id) state.slip = saved;
+  } catch {
+    state.slip = null;
+  }
+}
+
+function saveSlip(slip) {
+  state.slip = slip;
+  try {
+    sessionStorage.setItem("cadrage-slip", JSON.stringify(slip));
+  } catch {
+    /* le téléphone peut refuser le stockage */
+  }
+}
 function comboCote(rows) {
   const nums = rows.map((row) => Number(row.pick.price));
   if (nums.some((n) => !Number.isFinite(n) || n <= 1)) return "";
@@ -832,10 +854,10 @@ function comboCote(rows) {
 
 function ticket() {
   const pool = state.fixtures.filter((fixture) => fixture.status !== "post");
-  const key = `${state.date}|${state.sport}`;
+  const key = slipKey();
   if (state.slip?.key !== key) {
-    if (!pool.length || pool.some((fixture) => !fixture.read && !fixture.dossier?.ready)) {
-      return `<article class="pick-card"><p class="league-name">Combiné du jour</p><p class="mean">Lecture des matchs. Après ça, les sélections ne changent plus.</p></article>`;
+    if (!pool.length || pool.some((fixture) => !fixture.read)) {
+      return `<article class="pick-card"><p class="league-name">Combiné et montante</p><p class="mean">Lecture des matchs. Après ça, ni le combiné ni la montante ne changent.</p></article>`;
     }
     const ready = pool
       .map((fixture) => {
@@ -863,14 +885,14 @@ function ticket() {
       text: row.text || row.pick.mean || "",
       price: row.pick.price || "",
     });
-    state.slip = { key, montante: snap(montante), legs: legs.map(snap) };
+    saveSlip({ key, montante: snap(montante), legs: legs.map(snap) });
   }
   const slip = state.slip;
   const live = new Map(state.fixtures.map((fixture) => [fixture.id, fixture]));
   const montanteNow = live.get(slip.montante.id);
   const clock = montanteNow && montanteNow.status !== "pre" ? `${montanteNow.home.score || 0} – ${montanteNow.away.score || 0}` : slip.montante.when;
   const montanteCard = `<article class="pick-card">
-      <p class="league-name">Montante · le match à jouer seul</p>
+      <p class="league-name">Montante · figée pour la journée</p>
       <div class="versus">
         <div class="club">${crest({ logo: slip.montante.homeLogo, short: slip.montante.homeShort })}<span>${esc(slip.montante.home)}</span></div>
         <div class="kick${montanteNow?.status === "in" ? " live" : ""}"><strong>${esc(clock)}</strong><span>${esc(slip.montante.league)}</span></div>
