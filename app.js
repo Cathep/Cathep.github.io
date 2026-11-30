@@ -30,6 +30,7 @@ const state = {
   query: "",
   fixtures: [],
   selected: null,
+  slip: null,
 };
 
 const listEl = document.querySelector("#list");
@@ -127,12 +128,16 @@ async function load() {
     timeZone: "Europe/Paris",
   }).format(new Date(`${state.date}T12:00:00Z`));
   listEl.innerHTML = `<p class="empty">Chargement des matchs…</p>`;
+  state.slip = null;
   const packed = (await loadPack())?.days?.[state.date]?.[state.sport] || [];
   state.fixtures = packed.slice().sort((a, b) => a.start.localeCompare(b.start));
   renderList();
   const live = await fetchBoards(state.sport, state.date);
   if (!live.length) {
-    if (!state.fixtures.length) renderList();
+    state.fixtures.forEach((fixture) => {
+      fixture.read = true;
+    });
+    renderList();
     return;
   }
   state.fixtures = live.sort((a, b) => a.start.localeCompare(b.start));
@@ -283,6 +288,8 @@ async function readDossier(fixture) {
     if (dossier.away.form) fixture.away.form = dossier.away.form;
   } catch {
     fixture.oddsChecked = true;
+  } finally {
+    fixture.read = true;
   }
 }
 
@@ -823,37 +830,62 @@ function comboCote(rows) {
   return nums.reduce((total, n) => total * n, 1).toFixed(2).replace(".", ",");
 }
 
-function ticket(rows) {
-  const ready = rows
-    .map((fixture) => {
-      const read = analyse(fixture);
-      return read.pick ? { fixture, pick: read.pick, text: read.text } : null;
-    })
-    .filter(Boolean)
-    .sort((a, b) => b.pick.p - a.pick.p);
-  if (!ready.length) return "";
-  const montante = ready[0];
-  const others = ready.filter((row) => row.fixture.id !== montante.fixture.id);
-  const priced = others.filter((row) => row.pick.price);
-  const legs = (priced.length >= 2 ? priced : others).slice(0, 3);
+function ticket() {
+  const pool = state.fixtures.filter((fixture) => fixture.status !== "post");
+  const key = `${state.date}|${state.sport}`;
+  if (state.slip?.key !== key) {
+    if (!pool.length || pool.some((fixture) => !fixture.read && !fixture.dossier?.ready)) {
+      return `<article class="pick-card"><p class="league-name">Combiné du jour</p><p class="mean">Lecture des matchs. Après ça, les sélections ne changent plus.</p></article>`;
+    }
+    const ready = pool
+      .map((fixture) => {
+        const read = analyse(fixture);
+        return read.pick ? { fixture, pick: read.pick, text: read.text } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.pick.p - a.pick.p);
+    if (!ready.length) return "";
+    const montante = ready[0];
+    const others = ready.filter((row) => row.fixture.id !== montante.fixture.id);
+    const priced = others.filter((row) => row.pick.price);
+    const legs = (priced.length >= 2 ? priced : others).slice(0, 3);
+    const snap = (row) => ({
+      id: row.fixture.id,
+      league: row.fixture.league,
+      home: row.fixture.home.name,
+      away: row.fixture.away.name,
+      homeLogo: row.fixture.home.logo,
+      awayLogo: row.fixture.away.logo,
+      homeShort: row.fixture.home.short,
+      awayShort: row.fixture.away.short,
+      when: when(row.fixture),
+      line: `${sentence(row.pick)} · ${row.pick.p} %${cote(row.pick) ? ` · ${cote(row.pick)}` : ""}`,
+      text: row.text || row.pick.mean || "",
+      price: row.pick.price || "",
+    });
+    state.slip = { key, montante: snap(montante), legs: legs.map(snap) };
+  }
+  const slip = state.slip;
+  const live = new Map(state.fixtures.map((fixture) => [fixture.id, fixture]));
+  const montanteNow = live.get(slip.montante.id);
+  const clock = montanteNow && montanteNow.status !== "pre" ? `${montanteNow.home.score || 0} – ${montanteNow.away.score || 0}` : slip.montante.when;
   const montanteCard = `<article class="pick-card">
       <p class="league-name">Montante · le match à jouer seul</p>
       <div class="versus">
-        <div class="club">${crest(montante.fixture.home)}<span>${esc(montante.fixture.home.name)}</span></div>
-        <div class="kick"><strong>${esc(when(montante.fixture))}</strong><span>${esc(montante.fixture.league)}</span></div>
-        <div class="club">${crest(montante.fixture.away)}<span>${esc(montante.fixture.away.name)}</span></div>
+        <div class="club">${crest({ logo: slip.montante.homeLogo, short: slip.montante.homeShort })}<span>${esc(slip.montante.home)}</span></div>
+        <div class="kick${montanteNow?.status === "in" ? " live" : ""}"><strong>${esc(clock)}</strong><span>${esc(slip.montante.league)}</span></div>
+        <div class="club">${crest({ logo: slip.montante.awayLogo, short: slip.montante.awayShort })}<span>${esc(slip.montante.away)}</span></div>
       </div>
-      <button type="button" class="take" data-id="${esc(montante.fixture.id)}">${esc(sentence(montante.pick))} · ${montante.pick.p} %${cote(montante.pick) ? ` · ${esc(cote(montante.pick))}` : ""}</button>
-      <button type="button" class="fold" data-id="${esc(montante.fixture.id)}">${state.selected === montante.fixture.id ? "Réduire" : "Développer"}</button>
-      ${state.selected === montante.fixture.id ? `<p class="mean">${esc(montante.text || montante.pick.mean)}</p>` : ""}
+      <p class="stake">${esc(slip.montante.line)}</p>
+      <button type="button" class="fold" data-id="${esc(slip.montante.id)}">${state.selected === slip.montante.id ? "Réduire" : "Développer"}</button>
+      ${state.selected === slip.montante.id ? `<p class="mean">${esc(slip.montante.text)}</p>` : ""}
     </article>`;
+  const legs = slip.legs.filter((leg) => live.get(leg.id)?.status !== "post");
   if (legs.length < 2) return montanteCard;
   const lines = legs
-    .map(
-      (row) => `<p><span>${esc(when(row.fixture))} · ${esc(row.fixture.home.name)} – ${esc(row.fixture.away.name)}</span><strong>${esc(sentence(row.pick))}${cote(row.pick) ? ` · ${esc(cote(row.pick))}` : ""}</strong></p>`,
-    )
+    .map((leg) => `<p><span>${esc(leg.when)} · ${esc(leg.home)} – ${esc(leg.away)}</span><strong>${esc(leg.line)}</strong></p>`)
     .join("");
-  const price = comboCote(legs);
+  const price = comboCote(legs.map((leg) => ({ pick: { price: leg.price } })));
   return `<article class="pick-card">
       <p class="league-name">Combiné du jour · ${legs.length} sélections</p>
       <div class="legs">${lines}</div>
@@ -895,7 +927,7 @@ function renderList() {
     listEl.innerHTML = `<p class="empty">Rien à prendre pour ce jour.</p>`;
     return;
   }
-  listEl.innerHTML = ticket(rows) + rows
+  listEl.innerHTML = ticket() + rows
     .map((fixture) => {
       const read = analyse(fixture);
       const pick = read.pick;
