@@ -31,6 +31,7 @@ const state = {
   fixtures: [],
   selected: null,
   slip: null,
+  live: false,
 };
 
 const listEl = document.querySelector("#list");
@@ -42,12 +43,21 @@ document.querySelectorAll("[data-sport]").forEach((button) => {
     state.sport = button.dataset.sport;
     state.league = "all";
     state.selected = null;
-    document.querySelectorAll("[data-sport]").forEach((item) => {
+    state.live = false;
+    document.querySelectorAll("[data-sport], [data-live]").forEach((item) => {
       item.setAttribute("aria-pressed", String(item === button));
     });
     renderChips();
     load();
   });
+});
+document.querySelector("[data-live]").addEventListener("click", () => {
+  state.live = true;
+  state.selected = null;
+  document.querySelectorAll("[data-sport], [data-live]").forEach((item) => {
+    item.setAttribute("aria-pressed", String(item.hasAttribute("data-live")));
+  });
+  renderList();
 });
 document.querySelector("#prev").addEventListener("click", () => shift(-1));
 document.querySelector("#next").addEventListener("click", () => shift(1));
@@ -156,11 +166,14 @@ async function refreshLive() {
   for (const row of rows) {
     const prev = known.get(row.id);
     if (!prev) continue;
-    if (prev.status !== row.status || prev.home.score !== row.home.score || prev.away.score !== row.away.score || prev.statusText !== row.statusText) {
+    if (prev.status !== row.status || prev.home.score !== row.home.score || prev.away.score !== row.away.score || prev.statusText !== row.statusText || prev.minute !== row.minute) {
       prev.status = row.status;
       prev.statusText = row.statusText;
       prev.home.score = row.home.score;
       prev.away.score = row.away.score;
+      prev.minute = row.minute;
+      prev.period = row.period;
+      prev.clockLeft = row.clockLeft;
       changed = true;
     }
   }
@@ -177,6 +190,7 @@ function parseBoard(payload, sport, slug, name) {
     if (!home || !away) return [];
     const type = comp.status?.type || {};
     const status = type.state === "in" || type.state === "post" ? type.state : "pre";
+    const clock = liveClock(type);
     return [
       {
         id: String(event.id),
@@ -186,6 +200,9 @@ function parseBoard(payload, sport, slug, name) {
         start: event.date,
         status,
         statusText: status === "post" ? (/susp/i.test(type.shortDetail || "") ? "Suspendu" : "Terminé") : status === "in" ? type.shortDetail || "Direct" : "",
+        minute: clock.minute,
+        period: clock.period,
+        clockLeft: clock.left,
         home,
         away,
         odds: oddsOf(comp.odds),
@@ -193,6 +210,80 @@ function parseBoard(payload, sport, slug, name) {
       },
     ];
   });
+}
+
+function liveClock(type) {
+  const blob = `${type.displayClock || ""} ${type.shortDetail || ""} ${type.detail || ""}`;
+  const period = Number(type.period) || null;
+  if (/half-?time|mi-temps|\bHT\b/i.test(blob)) return { minute: 45, period, left: null };
+  const mark = blob.match(/(\d{1,3})\s*'/);
+  const clock = String(type.displayClock || "").match(/(\d{1,3}):(\d{2})/);
+  const left = clock ? Number(clock[1]) + Number(clock[2]) / 60 : null;
+  if (mark) return { minute: Number(mark[1]), period, left };
+  if (clock && period == null) return { minute: Number(clock[1]), period, left };
+  return { minute: null, period, left };
+}
+
+function liveIdea(fixture) {
+  if (fixture.status !== "in") return null;
+  const home = Number(fixture.home.score);
+  const away = Number(fixture.away.score);
+  if (!Number.isFinite(home) || !Number.isFinite(away)) return null;
+  const score = { h: home, a: away, total: home + away };
+  if (fixture.sport === "basketball") return liveBasket(fixture, score);
+  return liveFoot(fixture, score);
+}
+
+function liveFoot(fixture, score) {
+  const min = fixture.minute;
+  if (min == null) return null;
+  const line = fixture.odds?.total;
+  const probs = market(fixture);
+  const half = min >= 45 && min <= 55;
+  if (half && probs && Math.abs(score.h - score.a) === 1) {
+    const homeLeads = score.h > score.a;
+    const trailer = homeLeads ? fixture.away : fixture.home;
+    const trailerP = homeLeads ? probs.away : probs.home;
+    const leaderP = homeLeads ? probs.home : probs.away;
+    if (trailerP >= 58 && trailerP >= leaderP + 8) {
+      const code = homeLeads ? "X2" : "1X";
+      return {
+        line: `${code} · ${trailer.short} ou nul`,
+        text: `${score.h}-${score.a} vers la mi-temps. ${trailer.short} était devant avant le coup d'envoi et n'est mené que d'un but. Je ne prends pas la victoire sèche.`,
+      };
+    }
+  }
+  if (min < 70 || line == null) return null;
+  const need = Math.floor(line) + 1 - score.total;
+  if (need < 2 || score.total > 1) return null;
+  const shown = String(line).replace(".", ",");
+  return {
+    line: `Moins de ${shown}`,
+    text: `${score.h}-${score.a} à la ${min}e. Il manque encore ${need} buts pour dépasser ${shown}. Le match, pour l'instant, est fermé.`,
+  };
+}
+
+function liveBasket(fixture, score) {
+  const period = fixture.period;
+  const line = fixture.odds?.total;
+  if (!period || period < 3 || line == null || fixture.clockLeft == null) return null;
+  const played = (period - 1) * 12 + (12 - fixture.clockLeft);
+  if (played < 30) return null;
+  const pace = (score.total / played) * 48;
+  const shown = String(line).replace(".", ",");
+  if (pace >= line + 16 && score.total < line) {
+    return {
+      line: `Plus de ${shown}`,
+      text: `${score.h}-${score.a}, QT${period}. Le rythme est au-dessus de la ligne ${shown}.`,
+    };
+  }
+  if (pace <= line - 16 && score.total + 10 < line) {
+    return {
+      line: `Moins de ${shown}`,
+      text: `${score.h}-${score.a}, QT${period}. Le rythme est trop bas pour la ligne ${shown}.`,
+    };
+  }
+  return null;
 }
 
 function side(row) {
@@ -936,12 +1027,56 @@ function esc(value) {
   });
 }
 
+function renderLive() {
+  const rows = state.fixtures.filter((fixture) => {
+    if (fixture.status !== "in") return false;
+    if (state.league !== "all" && fixture.slug !== state.league) return false;
+    if (state.query && !`${fixture.home.name} ${fixture.away.name}`.toLowerCase().includes(state.query)) return false;
+    return Boolean(liveIdea(fixture));
+  });
+  const countEl = document.querySelector("#pick-count");
+  if (countEl) countEl.textContent = String(rows.length);
+  if (!rows.length) {
+    listEl.innerHTML = "";
+    return;
+  }
+  listEl.innerHTML = rows
+    .map((fixture) => {
+      const idea = liveIdea(fixture);
+      const open = state.selected === fixture.id;
+      return `<article class="pick-card">
+        <p class="league-name">${esc(fixture.league)}</p>
+        <div class="versus">
+          <div class="club">${crest(fixture.home)}<span>${esc(fixture.home.name)}</span></div>
+          <div class="kick live"><strong>${esc(fixture.home.score || 0)} – ${esc(fixture.away.score || 0)}</strong><span>${esc(fixture.statusText || "Direct")}</span></div>
+          <div class="club">${crest(fixture.away)}<span>${esc(fixture.away.name)}</span></div>
+        </div>
+        <p class="stake">${esc(idea.line)}</p>
+        <button type="button" class="fold" data-id="${esc(fixture.id)}">${open ? "Réduire" : "Développer"}</button>
+        ${open ? `<p class="mean">${esc(idea.text)}</p>` : ""}
+      </article>`;
+    })
+    .join("");
+  listEl.querySelectorAll(".fold").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.selected = state.selected === button.dataset.id ? null : button.dataset.id;
+      renderList();
+    });
+  });
+}
+
 function crest(club) {
   if (club.logo) return `<img src="${esc(club.logo)}" alt="" />`;
   return `<span class="fallback">${esc((club.short || "?").slice(0, 3))}</span>`;
 }
 
 function renderList() {
+  const head = document.querySelector(".section-head h2");
+  if (head) head.textContent = state.live ? "Live" : "Picks prêts maintenant";
+  if (state.live) {
+    renderLive();
+    return;
+  }
   const rows = visible().slice().sort((a, b) => a.start.localeCompare(b.start));
   const countEl = document.querySelector("#pick-count");
   if (countEl) countEl.textContent = String(rows.length);

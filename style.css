@@ -150,4 +150,4 @@ img { display: block; }
   background: #0c1738;
   border-top: 1px solid var(--edge);
 }
-.tabbar button { min-width: 108px; }
+.tabbar button { min-width: 88px; }
