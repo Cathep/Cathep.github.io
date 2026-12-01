@@ -922,7 +922,7 @@ function slipKey() {
 
 function restoreSlip() {
   try {
-    const saved = JSON.parse(sessionStorage.getItem("cadrage-slip") || "null");
+    const saved = JSON.parse(localStorage.getItem("cadrage-slip") || "null");
     if (saved?.key === slipKey() && saved.montante?.id) state.slip = saved;
   } catch {
     state.slip = null;
@@ -932,7 +932,7 @@ function restoreSlip() {
 function saveSlip(slip) {
   state.slip = slip;
   try {
-    sessionStorage.setItem("cadrage-slip", JSON.stringify(slip));
+    localStorage.setItem("cadrage-slip", JSON.stringify(slip));
   } catch {
     /* le téléphone peut refuser le stockage */
   }
@@ -982,25 +982,29 @@ function ticket() {
   const live = new Map(state.fixtures.map((fixture) => [fixture.id, fixture]));
   const montanteNow = live.get(slip.montante.id);
   const clock = montanteNow && montanteNow.status !== "pre" ? `${montanteNow.home.score || 0} – ${montanteNow.away.score || 0}` : slip.montante.when;
+  const montanteState = montanteNow?.status === "post" ? "Terminé" : slip.montante.league;
   const montanteCard = `<article class="pick-card">
       <p class="league-name">Montante · figée pour la journée</p>
       <div class="versus">
         <div class="club">${crest({ logo: slip.montante.homeLogo, short: slip.montante.homeShort })}<span>${esc(slip.montante.home)}</span></div>
-        <div class="kick${montanteNow?.status === "in" ? " live" : ""}"><strong>${esc(clock)}</strong><span>${esc(slip.montante.league)}</span></div>
+        <div class="kick${montanteNow?.status === "in" ? " live" : ""}"><strong>${esc(clock)}</strong><span>${esc(montanteState)}</span></div>
         <div class="club">${crest({ logo: slip.montante.awayLogo, short: slip.montante.awayShort })}<span>${esc(slip.montante.away)}</span></div>
       </div>
       <p class="stake">${esc(slip.montante.line)}</p>
       <button type="button" class="fold" data-id="${esc(slip.montante.id)}">${state.selected === slip.montante.id ? "Réduire" : "Développer"}</button>
       ${state.selected === slip.montante.id ? `<p class="mean">${esc(slip.montante.text)}</p>` : ""}
     </article>`;
-  const legs = slip.legs.filter((leg) => live.get(leg.id)?.status !== "post");
-  if (legs.length < 2) return montanteCard;
-  const lines = legs
-    .map((leg) => `<p><span>${esc(leg.when)} · ${esc(leg.home)} – ${esc(leg.away)}</span><strong>${esc(leg.line)}</strong></p>`)
+  if (!slip.legs?.length) return montanteCard;
+  const lines = slip.legs
+    .map((leg) => {
+      const now = live.get(leg.id);
+      const mark = !now || now.status === "pre" ? leg.when : now.status === "post" ? `${now.home.score || 0}-${now.away.score || 0} · Terminé` : `${now.home.score || 0}-${now.away.score || 0} · Direct`;
+      return `<p><span>${esc(mark)} · ${esc(leg.home)} – ${esc(leg.away)}</span><strong>${esc(leg.line)}</strong></p>`;
+    })
     .join("");
-  const price = comboCote(legs.map((leg) => ({ pick: { price: leg.price } })));
+  const price = comboCote(slip.legs.map((leg) => ({ pick: { price: leg.price } })));
   return `<article class="pick-card">
-      <p class="league-name">Combiné du jour · ${legs.length} sélections</p>
+      <p class="league-name">Combiné du jour · ${slip.legs.length} sélections</p>
       <div class="legs">${lines}</div>
       <p class="stake">${price ? `Cote combinée ${esc(price)}` : "Cote combinée pas encore disponible"}</p>
     </article>${montanteCard}`;
