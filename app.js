@@ -360,21 +360,20 @@ async function readDossier(fixture) {
     fixture.odds = mergeOdds(fixture.odds, oddsOf(payload.pickcenter) || oddsOf(payload.odds));
     fixture.oddsChecked = true;
     const dossier = dossierFrom(payload, fixture);
-    const lists = await Promise.all(
+    const extra = await Promise.all(
       [dossier.home, dossier.away].map(async (side) => {
-        if (!side.id) return [];
-        try {
-          const r = await fetch(
-            `https://site.api.espn.com/apis/site/v2/sports/${sportPath(fixture.sport)}/${fixture.slug}/teams/${side.id}/injuries`,
-          );
-          if (!r.ok) return [];
-          return absenceNames(await r.json(), side.label);
-        } catch {
-          return [];
-        }
+        if (!side.id) return { absences: [], venue: null };
+        const path = `https://site.api.espn.com/apis/site/v2/sports/${sportPath(fixture.sport)}/${fixture.slug}/teams/${side.id}`;
+        const [inj, sch] = await Promise.all([
+          fetch(`${path}/injuries`).then((res) => (res.ok ? res.json() : null)).catch(() => null),
+          fetch(`${path}/schedule`).then((res) => (res.ok ? res.json() : null)).catch(() => null),
+        ]);
+        return { absences: inj ? absenceNames(inj, side.label) : [], venue: splitFrom(sch, side.id) };
       }),
     );
-    dossier.absences = lists.flat();
+    dossier.absences = extra.flatMap((item) => item.absences);
+    dossier.home.venue = extra[0].venue;
+    dossier.away.venue = extra[1].venue;
     fixture.dossier = dossier;
     if (dossier.home.form) fixture.home.form = dossier.home.form;
     if (dossier.away.form) fixture.away.form = dossier.away.form;
@@ -487,6 +486,79 @@ function topScorer(payload, teamId) {
   if (!row?.athlete?.displayName) return null;
   const found = String(row.displayValue || "").match(/Goals:\s*(\d+(?:[.,]\d+)?)/i) || String(row.displayValue || "").match(/(\d+(?:[.,]\d+)?)\s*$/);
   return { name: row.athlete.displayName, goals: found ? found[1].replace(".", ",") : "" };
+}
+
+function emptySplit() {
+  return { w: 0, d: 0, l: 0, gf: 0, ga: 0, n: 0, cs: 0, blank: 0 };
+}
+
+function splitFrom(payload, teamId) {
+  const events = (payload?.events || []).filter((event) => event.competitions?.[0]?.status?.type?.state === "post");
+  const home = emptySplit();
+  const away = emptySplit();
+  const ordered = events.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  let streak = "";
+  for (const event of ordered) {
+    const comps = event.competitions?.[0]?.competitors || [];
+    const me = comps.find((item) => String(item.team?.id || item.id) === String(teamId));
+    const them = comps.find((item) => item !== me);
+    if (!me || !them) continue;
+    const gf = Number(me.score?.value);
+    const ga = Number(them.score?.value);
+    if (!Number.isFinite(gf) || !Number.isFinite(ga)) continue;
+    const box = me.homeAway === "home" ? home : away;
+    box.n += 1;
+    box.gf += gf;
+    box.ga += ga;
+    if (gf > ga) box.w += 1;
+    else if (gf < ga) box.l += 1;
+    else box.d += 1;
+    if (ga === 0) box.cs += 1;
+    if (gf === 0) box.blank += 1;
+    if (streak.length < 5) streak += gf > ga ? "W" : gf < ga ? "L" : "D";
+  }
+  if (!home.n && !away.n) return null;
+  return { home, away, streak };
+}
+
+function recordLine(side, atHome, sport) {
+  const rec = atHome ? side.venue?.home : side.venue?.away;
+  if (!rec || rec.n < 3) return "";
+  const digits = sport === "football" ? 2 : 1;
+  const place = atHome ? "à domicile" : "à l'extérieur";
+  let line = `${side.label} ${place}, sur ${rec.n} : ${rec.w} victoires, ${rec.d} nuls, ${rec.l} défaites, ${fr(rec.gf / rec.n, digits)} marqués, ${fr(rec.ga / rec.n, digits)} encaissés`;
+  if (sport === "football" && rec.blank >= 2) line += `, ${rec.blank} fois sans marquer`;
+  if (sport === "football" && rec.cs >= 2) line += `, ${rec.cs} fois sans encaisser`;
+  return `${line}.`;
+}
+
+function streakLine(side) {
+  const streak = side.venue?.streak || "";
+  if (streak.length < 3) return "";
+  const marks = [...streak].map((mark) => (mark === "W" ? "V" : mark === "L" ? "D" : "N")).join("");
+  if (streak.startsWith("LLL")) return `${side.label} a perdu ses 3 derniers (${marks}).`;
+  if (streak.startsWith("WWW")) return `${side.label} a gagné ses 3 derniers (${marks}).`;
+  const draws = [...streak].filter((mark) => mark === "D").length;
+  if (draws >= 3) return `${side.label} : ${marks}, trop de nuls.`;
+  if (!streak.includes("L")) return `${side.label} est invaincu sur cette série (${marks}).`;
+  return "";
+}
+
+function placeExpect(home, away, sport) {
+  const take = (side, atHome) => {
+    const rec = atHome ? side.venue?.home : side.venue?.away;
+    if (rec && rec.n >= 3) return { scored: rec.gf / rec.n, conceded: rec.ga / rec.n, venue: true };
+    if (side.scoredPg != null) return { scored: side.scoredPg, conceded: side.concededPg, venue: false };
+    return null;
+  };
+  const h = take(home, true);
+  const a = take(away, false);
+  if (!h || !a) return null;
+  const foot = sport === "football";
+  const bump = foot ? (h.venue && a.venue ? 0.05 : 0.12) : h.venue && a.venue ? 0.4 : 1.2;
+  const hx = (h.scored + a.conceded) / 2 + bump;
+  const ax = (a.scored + h.conceded) / 2;
+  return { hx, ax, total: hx + ax, venue: h.venue && a.venue };
 }
 
 function fillRecent(side) {
@@ -668,6 +740,8 @@ function weight(side, winPct, h2hWins, attack, atHome, kickoff) {
   if (winPct != null) score += winPct / 8;
   if (attack != null && side.concededPg != null) score += (attack - side.concededPg) * (side.scoredPg > 40 ? 0.35 : 3);
   score += venueGames(side, atHome).reduce((sum, game) => sum + (game.result === "W" ? 3 : game.result === "D" ? 1 : 0), 0);
+  const season = atHome ? side.venue?.home : side.venue?.away;
+  if (season?.n >= 3) score += ((season.w * 3 + season.d) / season.n) * 3;
   const days = restDays(kickoff, side);
   if (days != null && days <= 3) score -= 2;
   if (days != null && days >= 8) score += 1;
@@ -683,7 +757,7 @@ function decide(items, fixture, probs, dossier) {
   dossier.away.absences = awayAbs;
   const sport = fixture.sport;
   const foot = sport === "football";
-  const exp = expectScore(dossier.home, dossier.away, sport);
+  const exp = placeExpect(dossier.home, dossier.away, sport);
   const homeW = weight(dossier.home, probs.home, dossier.h2hHome, exp?.hx, true, fixture.start);
   const awayW = weight(dossier.away, probs.away, dossier.h2hAway, exp?.ax, false, fixture.start);
   const fav = homeW >= awayW ? "home" : "away";
@@ -704,15 +778,25 @@ function decide(items, fixture, probs, dossier) {
     .filter((side) => side.rank)
     .map((side) => `${side.label} ${rankText(side.rank)}${side.points != null && foot ? ` (${side.points} pts)` : ""}`);
   if (places.length) facts.push(`${places.join(", ")}.`);
-  if (dossier.home.scoredPg != null && dossier.away.scoredPg != null) {
+  const seasonHome = recordLine(dossier.home, true, sport);
+  const seasonAway = recordLine(dossier.away, false, sport);
+  if (seasonHome) facts.push(seasonHome);
+  if (seasonAway) facts.push(seasonAway);
+  if (!seasonHome && !seasonAway && dossier.home.scoredPg != null && dossier.away.scoredPg != null) {
     facts.push(
       `${dossier.home.label} : ${fr(dossier.home.scoredPg, digits)} ${unit} marqués, ${fr(dossier.home.concededPg, digits)} encaissés. ${dossier.away.label} : ${fr(dossier.away.scoredPg, digits)} marqués, ${fr(dossier.away.concededPg, digits)} encaissés.`,
     );
   }
-  const atHome = venueLine(dossier.home, true);
-  const onRoad = venueLine(dossier.away, false);
-  if (atHome) facts.push(atHome);
-  if (onRoad) facts.push(onRoad);
+  const streaks = [streakLine(dossier.home), streakLine(dossier.away)].filter(Boolean).join(" ");
+  if (streaks) facts.push(streaks);
+  if (!seasonHome) {
+    const atHome = venueLine(dossier.home, true);
+    if (atHome) facts.push(atHome);
+  }
+  if (!seasonAway) {
+    const onRoad = venueLine(dossier.away, false);
+    if (onRoad) facts.push(onRoad);
+  }
   if (dossier.h2h) facts.push(dossier.h2h);
   const rest = [restText(fixture.start, dossier.home), restText(fixture.start, dossier.away)].filter(Boolean).join(" ");
   if (rest) facts.push(rest);
@@ -721,14 +805,18 @@ function decide(items, fixture, probs, dossier) {
   if (exp) {
     facts.push(
       foot
-        ? `Lecture des moyennes : ${fr(exp.hx, 2)} buts pour ${fixture.home.short}, ${fr(exp.ax, 2)} pour ${fixture.away.short}.`
-        : `Lecture des moyennes : ${fr(exp.hx, 1)} points pour ${fixture.home.short}, ${fr(exp.ax, 1)} pour ${fixture.away.short}.`,
+        ? `Au lieu du match : ${fr(exp.hx, 2)} buts pour ${fixture.home.short}, ${fr(exp.ax, 2)} pour ${fixture.away.short}.`
+        : `Au lieu du match : ${fr(exp.hx, 1)} points pour ${fixture.home.short}, ${fr(exp.ax, 1)} pour ${fixture.away.short}.`,
     );
   }
   const oddsFav = probs.home === probs.away ? "" : probs.home > probs.away ? "home" : "away";
   if (oddsFav && oddsFav !== fav && lead >= 3) {
     facts.push(`Les cotes placent ${fixture[oddsFav].short} devant. La forme, le lieu et le classement placent ${name}. Je suis le dossier, pas la cote.`);
   }
+  const h2hGames = (dossier.h2hHome || 0) + (dossier.h2hAway || 0);
+  const h2hFav = dossier.h2hHome === dossier.h2hAway ? "" : dossier.h2hHome > dossier.h2hAway ? "home" : "away";
+  const h2hBlocks = Boolean(h2hFav && h2hFav !== fav && h2hGames >= 3);
+  if (h2hBlocks) facts.push(`Le face-à-face donne ${fixture[h2hFav].short}, pas ${name}. Pas de victoire sèche.`);
   const context = facts.join(" ");
   const line = fixture.odds?.spread;
   const handicap =
@@ -755,14 +843,16 @@ function decide(items, fixture, probs, dossier) {
     }
     const win = by(fav === "home" ? "1" : "2");
     const draws = (favSide.last || []).filter((game) => game.result === "D").length;
-    if (win && gap >= (foot ? 0.75 : 8) && (favSide.concededPg ?? 99) <= (foot ? 1.1 : dogSide.scoredPg || 99) && draws < 2) {
+    if (win && !h2hBlocks && gap >= (foot ? 0.75 : 8) && (favSide.concededPg ?? 99) <= (foot ? 1.1 : dogSide.scoredPg || 99) && draws < 2) {
       return done(win, `${name} est devant au classement, au lieu du match et en défense. Peu de nuls récents. Victoire sèche.`);
     }
     const dc = by(fav === "home" ? "1X" : "X2");
     if (dc) {
       return done(
         dc,
-        draws >= 2
+        h2hBlocks
+          ? `${name} a l'avantage au classement, mais ${fixture[h2hFav].short} gagne les confrontations. Je garde le nul.`
+          : draws >= 2
           ? `${name} a l'avantage, mais ${draws} nuls sur les derniers matchs. Je garde le nul avec lui.`
           : `${name} a l'avantage, mais l'écart n'est pas assez propre pour enlever le nul.`,
       );
