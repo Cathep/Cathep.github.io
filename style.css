@@ -117,7 +117,25 @@ img { display: block; }
 .legs p { margin: 0; display: grid; gap: 2px; }
 .legs span { color: var(--muted); font-size: 13px; }
 .legs strong { font-size: 15px; font-weight: 600; }
-.mean { margin: 10px 2px 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.rep-title {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.point {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  display: grid;
+  gap: 4px;
+}
+.point strong { font-size: 14px; }
+.point span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.point.good { box-shadow: inset 3px 0 0 var(--buy); }
+.point.bad { box-shadow: inset 3px 0 0 #ff8b7b; }
 .fold {
   display: block;
   margin: 8px auto 0;

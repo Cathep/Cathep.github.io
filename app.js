@@ -655,7 +655,7 @@ function analyse(fixture) {
   if (!items.length) return { pick: null, text: fixture.oddsChecked ? "Pas de cote pour ce match." : "Lecture des cotes…" };
   if (fixture.dossier?.ready) {
     const verdict = decide(items, fixture, probs, fixture.dossier);
-    return { pick: verdict.pick, text: verdict.pick ? `${verdict.why} ${verdict.pick.mean}` : verdict.why };
+    return { pick: verdict.pick, text: verdict.why, html: verdict.html };
   }
   return oddsLean(items, probs, fixture);
 }
@@ -772,6 +772,50 @@ function weight(side, winPct, h2hWins, attack, atHome, kickoff) {
   return score;
 }
 
+function lastTotals(side) {
+  const games = (side.last || []).filter((game) => Number.isFinite(game.gf) && Number.isFinite(game.ga));
+  if (games.length < 3) return null;
+  const gf = games.reduce((sum, game) => sum + game.gf, 0);
+  const ga = games.reduce((sum, game) => sum + game.ga, 0);
+  return { n: games.length, gf, ga };
+}
+
+function poissonAtLeast(lambda, min) {
+  if (!(lambda > 0)) return 0;
+  let term = Math.exp(-lambda);
+  let below = 0;
+  for (let i = 0; i < min; i += 1) {
+    below += term;
+    term *= lambda / (i + 1);
+  }
+  return Math.max(0, Math.min(99, Math.round((1 - below) * 100)));
+}
+
+function teamOver(name, lambda, recent) {
+  const hot = recent && recent.gf / recent.n >= 1.8;
+  if (lambda == null || (lambda < 1.7 && !hot)) return null;
+  const used = hot ? Math.max(lambda, recent.gf / recent.n * 0.72) : lambda;
+  const p = poissonAtLeast(used, 2);
+  if (p < 60) return null;
+  return {
+    code: "Plus de 1,5",
+    title: name,
+    p,
+    price: "",
+    mean: `Ça passe si ${name} marque au moins 2 buts.`,
+  };
+}
+
+function sheet(forts, faibles, avis) {
+  const block = (title, rows, kind) =>
+    rows.length
+      ? `<p class="rep-title">${title}</p>${rows
+          .map((row) => `<div class="point ${kind}"><strong>${esc(row.title)}</strong><span>${esc(row.body)}</span></div>`)
+          .join("")}`
+      : "";
+  return `${block("Points forts", forts, "good")}${block("Points faibles", faibles, "bad")}<p class="rep-title">Avis</p><p class="mean">${esc(avis)}</p>`;
+}
+
 function decide(items, fixture, probs, dossier) {
   const homeAbs = dossier.absences.filter((item) => item.includes(`(${fixture.home.short}`));
   const awayAbs = dossier.absences.filter((item) => item.includes(`(${fixture.away.short}`));
@@ -839,7 +883,32 @@ function decide(items, fixture, probs, dossier) {
   const h2hFav = dossier.h2hHome === dossier.h2hAway ? "" : dossier.h2hHome > dossier.h2hAway ? "home" : "away";
   const h2hBlocks = Boolean(h2hFav && h2hFav !== fav && h2hGames >= 3);
   if (h2hBlocks) facts.push(`Le face-à-face donne ${fixture[h2hFav].short}, pas ${name}. Pas de victoire sèche.`);
-  const context = facts.join(" ");
+  const recentFav = lastTotals(favSide);
+  const goalsPick = foot ? teamOver(name, xgFav, recentFav) : null;
+  const forts = [];
+  const faibles = [];
+  if (recentFav && recentFav.gf / recentFav.n >= 1.5) {
+    forts.push({
+      title: "Une attaque qui marque",
+      body: `${name} a marqué ${recentFav.gf} buts et en a encaissé ${recentFav.ga} sur ses ${recentFav.n} derniers.`,
+    });
+  }
+  if (xgFav != null) {
+    forts.push({ title: "Buts attendus", body: `${fr(xgFav, foot ? 2 : 1)} ${foot ? "buts" : "points"} attendus pour ${name} au lieu du match.` });
+  }
+  const h2hWinsFav = fav === "home" ? dossier.h2hHome : dossier.h2hAway;
+  if (h2hWinsFav >= 2 && h2hGames >= 3) {
+    forts.push({ title: "Face-à-face favorable", body: `${name} a gagné ${h2hWinsFav} des ${h2hGames} dernières confrontations.` });
+  }
+  const ownAbs = fav === "home" ? homeAbs : awayAbs;
+  const oppAbs = fav === "home" ? awayAbs : homeAbs;
+  if (oppAbs.length) faibles.push({ title: "Absence chez l'adversaire", body: oppAbs.slice(0, 2).join(", ") });
+  if (ownAbs.length) faibles.push({ title: `Absence côté ${name}`, body: ownAbs.slice(0, 2).join(", ") });
+  const draws = (favSide.last || []).filter((game) => game.result === "D").length;
+  if (draws >= 2) faibles.push({ title: "Des nuls récents", body: `${name} a ${draws} nuls dans sa série. La victoire sèche est écartée.` });
+  if (h2hBlocks) faibles.push({ title: "Le face-à-face contredit", body: `${fixture[h2hFav].short} s'en sort mieux dans les confrontations.` });
+  if (scorerOut(favSide)) faibles.push({ title: "Buteur absent", body: `Le meilleur buteur de ${name} est dans les absences.` });
+  const done = (pick, why) => ({ pick, why, html: sheet(forts, faibles, why) });
   const line = fixture.odds?.spread;
   const handicap =
     fav === "home" && line < 0
@@ -855,7 +924,6 @@ function decide(items, fixture, probs, dossier) {
   const under = items.find((item) => item.code.startsWith("Moins de"));
   const mark = fixture.odds?.total;
   const totalClear = foot ? 0.4 : 6;
-  const done = (pick, why) => ({ pick, why: `${context} ${why}` });
 
   if (lead >= 5 && gap != null && gap >= (foot ? 0.55 : 6) && !scorerOut(favSide)) {
     const deep = handicap && Math.abs(line) >= (foot ? 1 : 4);
@@ -864,9 +932,11 @@ function decide(items, fixture, probs, dossier) {
       return done(handicap, `${name} marque nettement plus que ${other} n'encaisse, et gagne avec de l'écart. Je prends le handicap, pas la victoire sèche.`);
     }
     const win = by(fav === "home" ? "1" : "2");
-    const draws = (favSide.last || []).filter((game) => game.result === "D").length;
     if (win && !h2hBlocks && gap >= (foot ? 0.75 : 8) && (favSide.concededPg ?? 99) <= (foot ? 1.1 : dogSide.scoredPg || 99) && draws < 2) {
       return done(win, `${name} est devant au classement, au lieu du match et en défense. Peu de nuls récents. Victoire sèche.`);
+    }
+    if (goalsPick) {
+      return done(goalsPick, `${name} marque beaucoup. Je ne prends pas la victoire : le pari est qu'il inscrit au moins 2 buts.`);
     }
     const dc = by(fav === "home" ? "1X" : "X2");
     if (dc) {
@@ -889,6 +959,9 @@ function decide(items, fixture, probs, dossier) {
   }
   if (exp && mark != null && under && exp.total <= mark - totalClear) {
     return done(under, `La ligne de total est à ${String(mark).replace(".", ",")}. Les moyennes des deux équipes sont en dessous. Je prends le moins.`);
+  }
+  if (goalsPick && lead >= 3 && !scorerOut(favSide)) {
+    return done(goalsPick, `${name} marque beaucoup. Je ne prends pas la victoire : le pari est qu'il inscrit au moins 2 buts.`);
   }
   if (lead >= 2) {
     const dc = by(fav === "home" ? "1X" : "X2") || by(fav === "home" ? "1" : "2");
@@ -1101,12 +1174,12 @@ function sentence(item) {
 }
 
 function slipKey() {
-  return `${state.date}|${state.sport}`;
+  return `v2|${state.date}|${state.sport}`;
 }
 
 function restoreSlip() {
   try {
-    const saved = JSON.parse(localStorage.getItem("cadrage-slip") || "null");
+    const saved = JSON.parse(localStorage.getItem("cadrage-slip-v2") || "null");
     if (saved?.key === slipKey() && saved.montante?.id) state.slip = saved;
   } catch {
     state.slip = null;
@@ -1116,7 +1189,7 @@ function restoreSlip() {
 function saveSlip(slip) {
   state.slip = slip;
   try {
-    localStorage.setItem("cadrage-slip", JSON.stringify(slip));
+    localStorage.setItem("cadrage-slip-v2", JSON.stringify(slip));
   } catch {
     /* le téléphone peut refuser le stockage */
   }
@@ -1144,8 +1217,15 @@ function ticket() {
     if (!ready.length) return "";
     const montante = ready[0];
     const others = ready.filter((row) => row.fixture.id !== montante.fixture.id);
-    const priced = others.filter((row) => row.pick.price);
-    const legs = (priced.length >= 2 ? priced : others).slice(0, 3);
+    const totalBet = (row) => row.pick.code.startsWith("Plus de") || row.pick.code.startsWith("Moins de");
+    const abroad = (row) => row.fixture.slug === "usa.1";
+    const serious = others.filter((row) => row.pick.p >= 62 && !totalBet(row));
+    const homeSlate = serious.filter((row) => !abroad(row));
+    const legs = (homeSlate.length >= 2 ? homeSlate : serious).slice(0, 3);
+    if (legs.length < 2) {
+      const fill = others.filter((row) => row.pick.p >= 58 && !legs.some((leg) => leg.fixture.id === row.fixture.id) && !abroad(row));
+      legs.push(...fill.slice(0, 3 - legs.length));
+    }
     const snap = (row) => ({
       id: row.fixture.id,
       league: row.fixture.league,
@@ -1176,7 +1256,7 @@ function ticket() {
       </div>
       <p class="stake">${esc(slip.montante.line)}</p>
       <button type="button" class="fold" data-id="${esc(slip.montante.id)}">${state.selected === slip.montante.id ? "Réduire" : "Développer"}</button>
-      ${state.selected === slip.montante.id ? `<p class="mean">${esc(slip.montante.text)}</p>` : ""}
+      ${state.selected === slip.montante.id ? (montanteNow?.dossier?.ready ? analyse(montanteNow).html : `<p class="mean">${esc(slip.montante.text)}</p>`) : ""}
     </article>`;
   if (!slip.legs?.length) return montanteCard;
   const lines = slip.legs
@@ -1279,9 +1359,7 @@ function renderList() {
       const line = pick ? `${sentence(pick)} · ${pick.p} %` : read.text;
       const price = pick ? cote(pick) : "";
       const open = state.selected === fixture.id;
-      const detail = open
-        ? `${read.text ? `<p class="mean">${esc(read.text)}</p>` : ""}${pick ? extraOdds(fixture, [pick]) : ""}`
-        : "";
+      const detail = open ? `${read.html || (read.text ? `<p class="mean">${esc(read.text)}</p>` : "")}${pick ? extraOdds(fixture, [pick]) : ""}` : "";
       const homeForm = formText(fixture.dossier?.home.form || fixture.home.form);
       const awayForm = formText(fixture.dossier?.away.form || fixture.away.form);
       const liveScore = fixture.status !== "pre";
