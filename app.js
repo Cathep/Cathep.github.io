@@ -112,6 +112,28 @@ function loadPack() {
   return packPromise;
 }
 
+function shiftDate(iso, dir) {
+  const base = new Date(`${iso}T12:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + dir);
+  return base.toISOString().slice(0, 10);
+}
+
+function parisDay(iso) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Paris",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+async function fetchDay(sport, date) {
+  const [same, prev] = await Promise.all([fetchBoards(sport, date), fetchBoards(sport, shiftDate(date, -1))]);
+  const seen = new Set(same.map((fixture) => fixture.id));
+  const carried = prev.filter((fixture) => !seen.has(fixture.id) && (fixture.status === "in" || parisDay(fixture.start) === date));
+  return [...same, ...carried];
+}
+
 async function fetchBoards(sport, date) {
   const ymd = date.replaceAll("-", "");
   const boards = await Promise.all(
@@ -143,7 +165,7 @@ async function load() {
   const packed = (await loadPack())?.days?.[state.date]?.[state.sport] || [];
   state.fixtures = packed.slice().sort((a, b) => a.start.localeCompare(b.start));
   renderList();
-  const live = await fetchBoards(state.sport, state.date);
+  const live = await fetchDay(state.sport, state.date);
   if (!live.length) {
     state.fixtures.forEach((fixture) => {
       fixture.read = true;
@@ -159,7 +181,7 @@ async function load() {
 async function refreshLive() {
   const date = state.date;
   const sport = state.sport;
-  const rows = await fetchBoards(sport, date);
+  const rows = await fetchDay(sport, date);
   if (date !== state.date || sport !== state.sport || !rows.length) return;
   const known = new Map(state.fixtures.map((fixture) => [fixture.id, fixture]));
   let changed = false;
@@ -1049,9 +1071,11 @@ function retained(items) {
 
 function when(fixture) {
   if (fixture.status !== "pre") return fixture.statusText;
-  return new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" }).format(
-    new Date(fixture.start),
-  );
+  const start = new Date(fixture.start);
+  const time = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" }).format(start);
+  if (parisDay(fixture.start) === state.date) return time;
+  const day = new Intl.DateTimeFormat("fr-FR", { weekday: "short", timeZone: "Europe/Paris" }).format(start);
+  return `${day} ${time}`;
 }
 
 function formText(form) {
